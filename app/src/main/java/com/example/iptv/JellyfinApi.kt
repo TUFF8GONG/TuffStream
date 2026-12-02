@@ -1,0 +1,178 @@
+package com.example.iptv
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+private fun JSONObject.str(key: String): String = if (isNull(key)) "" else optString(key, "")
+
+/** Jellyfin sunucusu: filmler ve diziler. Oynatma, doğrudan akış linkiyle harici VLC'ye gider. */
+class JellyfinApi(server: String, private val user: String, private val pass: String) : Backend {
+
+    override val base: String = normalizeServer(server)
+    override val types: List<ContentType> = listOf(ContentType.MOVIE, ContentType.SERIES, ContentType.MUSIC)
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile private var token: String? = null
+    @Volatile private var userId: String? = null
+
+    private class UnauthorizedException : Exception()
+
+    private fun authHeader(tok: String?): String {
+        val sb = StringBuilder("MediaBrowser Client=\"IPTVApp\", Device=\"Android\", DeviceId=\"iptvapp-android\", Version=\"1.0\"")
+        if (tok != null) sb.append(", Token=\"").append(tok).append('"')
+        return sb.toString()
+    }
+
+    private fun doAuth() {
+        val body = JSONObject().put("Username", user).put("Pw", pass).toString()
+            .toRequestBody("application/json".toMediaType())
+        val req = Request.Builder()
+            .url("$base/Users/AuthenticateByName")
+            .header("Authorization", authHeader(null))
+            .post(body)
+            .build()
+        client.newCall(req).execute().use { r ->
+            if (r.code == 401) error(L.t("Kullanıcı adı veya şifre hatalı", "Wrong username or password"))
+            if (!r.isSuccessful) error(L.t("Sunucu hatası: HTTP {0}", "Server error: HTTP {0}", r.code))
+            val text = r.body?.string() ?: error(L.t("Sunucudan boş yanıt geldi", "Empty response from server"))
+            val json = try {
+                JSONObject(text)
+            } catch (e: Exception) {
+                error(L.t("Bu adres bir Jellyfin sunucusu gibi görünmüyor", "This address doesn't look like a Jellyfin server"))
+            }
+            token = json.getString("AccessToken")
+            userId = json.getJSONObject("User").getString("Id")
+        }
+    }
+
+    private fun ensureAuth() {
+        if (token != null && userId != null) return
+        synchronized(this) {
+            if (token == null || userId == null) doAuth()
+        }
+    }
+
+    private fun rawGet(path: String): String {
+        val req = Request.Builder().url(base + path).header("Authorization", authHeader(token)).build()
+        client.newCall(req).execute().use { r ->
+            if (r.code == 401) throw UnauthorizedException()
+            if (!r.isSuccessful) error(L.t("Sunucu hatası: HTTP {0}", "Server error: HTTP {0}", r.code))
+            return r.body?.string() ?: error(L.t("Sunucudan boş yanıt geldi", "Empty response from server"))
+        }
+    }
+
+    private suspend fun fetch(build: (userId: String) -> String): String = withContext(Dispatchers.IO) {
+        ensureAuth()
+        try {
+            rawGet(build(userId!!))
+        } catch (e: UnauthorizedException) {
+            token = null
+            ensureAuth()
+            rawGet(build(userId!!))
+        }
+    }
+
+    override suspend fun authenticate(): Unit = withContext(Dispatchers.IO) {
+        synchronized(this@JellyfinApi) { doAuth() }
+    }
+
+    override suspend fun loadContent(type: ContentType): Content {
+        val itemType = when (type) {
+            ContentType.MOVIE -> "Movie"
+            ContentType.SERIES -> "Series"
+            ContentType.MUSIC -> "MusicAlbum"
+            ContentType.LIVE -> return Content(emptyList(), emptyList())
+        }
+        val fields = if (type == ContentType.SERIES) "Genres,Overview,ProviderIds" else "Genres,ProviderIds"
+        val text = fetch { uid ->
+            "/Items?userId=$uid&IncludeItemTypes=$itemType&Recursive=true&Fields=$fields" +
+                "&EnableImageTypes=Primary&ImageTypeLimit=1&SortBy=SortName&SortOrder=Ascending"
+        }
+        val arr = JSONObject(text).optJSONArray("Items") ?: JSONArray()
+        val genreSet = mutableSetOf<String>()
+        val items = List(arr.length()) { idx ->
+            val o = arr.getJSONObject(idx)
+            val id = o.getString("Id")
+            val g = o.optJSONArray("Genres")
+            val genres = if (g == null) emptyList() else List(g.length()) { g.optString(it) }.filter { it.isNotBlank() }
+            genreSet.addAll(genres)
+            val hasImage = o.optJSONObject("ImageTags")?.has("Primary") == true
+            Item(
+                id = id,
+                name = o.str("Name"),
+                icon = if (hasImage) "$base/Items/$id/Images/Primary?maxWidth=${if (type == ContentType.MUSIC) 600 else 400}&quality=90" else null,
+                ext = "",
+                categoryId = genres.firstOrNull() ?: "",
+                rating = o.str("CommunityRating").ifEmpty { null },
+                catIds = genres,
+                // Müzikte "overview" alanı albüm sanatçısını taşır
+                overview = (if (type == ContentType.MUSIC) o.str("AlbumArtist") else o.str("Overview")).ifEmpty { null },
+                imdbId = if (type == ContentType.MUSIC) null else o.optJSONObject("ProviderIds")?.optString("Imdb")?.takeIf { it.startsWith("tt") }
+            )
+        }
+        val cats = genreSet.sorted().map { Category(it, it) }
+        return Content(cats, items)
+    }
+
+    override suspend fun seriesInfo(item: Item): SeriesInfo {
+        val text = fetch { uid -> "/Shows/${item.id}/Episodes?userId=$uid&Fields=Overview" }
+        val arr = JSONObject(text).optJSONArray("Items") ?: JSONArray()
+        val eps = List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val num = o.optInt("IndexNumber", i + 1)
+            Episode(
+                id = o.getString("Id"),
+                title = o.str("Name").ifEmpty { L.t("Bölüm {0}", "Episode {0}", num) },
+                season = o.optInt("ParentIndexNumber", 1),
+                num = num,
+                ext = ""
+            )
+        }
+        return SeriesInfo(item.overview, eps.sortedWith(compareBy({ it.season }, { it.num })))
+    }
+
+    override suspend fun albumTracks(item: Item): List<Track> {
+        val text = fetch { uid ->
+            "/Items?userId=$uid&ParentId=${item.id}&IncludeItemTypes=Audio&Recursive=true" +
+                "&SortBy=ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending"
+        }
+        val arr = JSONObject(text).optJSONArray("Items") ?: JSONArray()
+        val cover = item.icon?.replace("maxWidth=600", "maxWidth=900")
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val artists = o.optJSONArray("Artists")
+            val artist = (if (artists != null && artists.length() > 0) artists.optString(0) else "")
+                .ifEmpty { o.str("AlbumArtist") }
+            Track(
+                id = o.getString("Id"),
+                title = o.str("Name").ifEmpty { L.t("Parça {0}", "Track {0}", i + 1) },
+                artist = artist,
+                album = o.str("Album").ifEmpty { item.name },
+                durationMs = o.optLong("RunTimeTicks", 0L) / 10_000L,
+                number = o.optInt("IndexNumber", i + 1),
+                disc = o.optInt("ParentIndexNumber", 1),
+                cover = cover
+            )
+        }
+    }
+
+    override fun audioUrl(trackId: String) = "$base/Audio/$trackId/stream?static=true&api_key=${token.orEmpty()}"
+
+    private fun streamUrl(id: String) =
+        "$base/Videos/$id/stream?static=true&MediaSourceId=$id&api_key=${token.orEmpty()}"
+
+    override fun liveUrl(item: Item) = ""
+    override fun movieUrl(item: Item) = streamUrl(item.id)
+    override fun episodeUrl(ep: Episode) = streamUrl(ep.id)
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.IPTV" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#02041E</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="Theme.IPTV.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#02041E</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_tv</item>
+        <item name="postSplashScreenTheme">@style/Theme.IPTV</item>
+    </style>
+</resources>
