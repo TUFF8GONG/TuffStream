@@ -31,11 +31,10 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/tuffstream.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
 
-      # APK'yı sürüm adıyla kopyala (etiket yoksa "dev")
+      # APK'yı uygulamanın sürüm numarasıyla adlandır (build.gradle.kts içindeki versionName)
       - name: Rename APK
         run: |
-          VER="${GITHUB_REF_NAME}"
-          if [[ "$GITHUB_REF" != refs/tags/* ]]; then VER="dev"; fi
+          VER="v$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)"
           cp app/build/outputs/apk/debug/app-debug.apk "TuffStream-IPTV-Fin-Player-${VER}.apk"
           echo "APK_NAME=TuffStream-IPTV-Fin-Player-${VER}.apk" >> "$GITHUB_ENV"
 
