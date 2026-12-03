@@ -806,7 +806,7 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                     Spacer(Modifier.height(10.dp))
                     Text("TuffStream IPTV & Fin Player", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     val verCtx = LocalContext.current
-                    Text("v" + remember { runCatching { verCtx.packageManager.getPackageInfo(verCtx.packageName, 0).versionName }.getOrNull() ?: "" }, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
+                    Text(remember { runCatching { verCtx.packageManager.getPackageInfo(verCtx.packageName, 0).versionName }.getOrNull().orEmpty().let { if (it.firstOrNull()?.isDigit() == true) "v$it" else it } }, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
                     Spacer(Modifier.height(14.dp))
                     Text(
                         L.t("Sonsuza kadar ücretsiz", "Free forever"),
@@ -1453,13 +1453,28 @@ fun ContentScreen(
                     TopButtons(vm, type, 42.dp)
                 }
             } else {
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ShrinkText(
-                        type.title,
-                        style = if (type == ContentType.LIVE) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
-                        modifier = Modifier.weight(1f).padding(end = 6.dp)
-                    )
-                    TopButtons(vm, type, 42.dp)
+                // Yazı/ekran boyutu büyütülmüşse başlık aynı satırda küçülür; yer açmak için düğmeler de
+                // (en fazla 30dp'ye kadar) küçülür. Üst menü yüksekliği değişmez.
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    val titleStyle = if (type == ContentType.LIVE) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium
+                    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                    val titleW = with(density) {
+                        measurer.measure(
+                            type.title, titleStyle.copy(fontWeight = FontWeight.Bold), maxLines = 1, softWrap = false
+                        ).size.width.toDp()
+                    }
+                    val btnGap = if (type == ContentType.LIVE) 6.dp else 8.dp
+                    // Başlığa en az normal boyutunun %65'i kadar yer ayır, kalanı düğmelere ver
+                    val forButtons = maxWidth - titleW * 0.65f - 6.dp - btnGap * 3
+                    val btnSize = (forButtons / 4f / 1.45f).coerceIn(30.dp, 42.dp)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        ShrinkText(
+                            type.title,
+                            style = titleStyle,
+                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                        )
+                        TopButtons(vm, type, btnSize)
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 GlassSearchField(query, { vm.searchQuery = it }, Modifier.fillMaxWidth(), height = 48.dp)
