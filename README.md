@@ -44,7 +44,7 @@ TuffStream connects to your own Xtream Codes provider, M3U playlist or Jellyfin 
 
 ### ⚽ Sports Info
 - Match-day screen with date picker, scores and kick-off times
-- **Football** front and center, plus EuroLeague basketball
+- **Football** front and center, plus many more sports info
 
 ### 🪟 Design
 - Frosted-glass pill buttons and panels everywhere
