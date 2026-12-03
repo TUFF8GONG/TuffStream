@@ -8,16 +8,22 @@ TuffStream connects to your own Xtream Codes provider, M3U playlist or Jellyfin 
 
 ---
 
-## ✨ Features
-<img width="1920" height="1080" alt="poster_landscape" src="https://github.com/user-attachments/assets/a5f6973b-f8d5-44b1-a85e-6a0d50f76d5a" /> <img width="1080" height="1920" alt="poster_add" src="https://github.com/user-attachments/assets/620e9d8c-8e71-4cb8-9e81-a20dba885578" />
-<img width="1080" height="1920" alt="poster_themes" src="https://github.com/user-attachments/assets/4e13cdf4-ad4d-46d0-a24b-432ef8fd6235" />
-<img width="1080" height="1920" alt="poster_sports" src="https://github.com/user-attachments/assets/3ac67150-f2a3-45fc-a808-3769d5a819cf" />
-<img width="1080" height="1920" alt="poster_series" src="https://github.com/user-attachments/assets/fa3a0c83-88ae-4f1c-bbc2-4e5f34d2bc82" />
-<img width="1920" height="1080" alt="poster_player" src="https://github.com/user-attachments/assets/f9ecdaa8-326b-4571-b6a0-385058d9f8d6" />
-<img width="1080" height="1920" alt="poster_movies" src="https://github.com/user-attachments/assets/3a8f4df2-16c2-4216-8b2a-78d18ee8f43e" />
-<img width="1080" height="1920" alt="poster_menu" src="https://github.com/user-attachments/assets/62874f71-43d3-4ab7-bfe0-cbc873d7a567" />
-<img width="1080" height="1920" alt="poster_live" src="https://github.com/user-attachments/assets/cd6fdd71-65d1-4079-b56e-e291c712112e" />
 
+
+### 📱 Mobile Screens
+<a href="https://github.com/user-attachments/assets/4e13cdf4-ad4d-46d0-a24b-432ef8fd6235"><img src="https://github.com/user-attachments/assets/4e13cdf4-ad4d-46d0-a24b-432ef8fd6235" width="200" alt="poster_themes" /></a>
+<a href="https://github.com/user-attachments/assets/3ac67150-f2a3-45fc-a808-3769d5a819cf"><img src="https://github.com/user-attachments/assets/3ac67150-f2a3-45fc-a808-3769d5a819cf" width="200" alt="poster_sports" /></a>
+<a href="https://github.com/user-attachments/assets/fa3a0c83-88ae-4f1c-bbc2-4e5f34d2bc82"><img src="https://github.com/user-attachments/assets/fa3a0c83-88ae-4f1c-bbc2-4e5f34d2bc82" width="200" alt="poster_series" /></a>
+<a href="https://github.com/user-attachments/assets/3a8f4df2-16c2-4216-8b2a-78d18ee8f43e"><img src="https://github.com/user-attachments/assets/3a8f4df2-16c2-4216-8b2a-78d18ee8f43e" width="200" alt="poster_movies" /></a>
+<a href="https://github.com/user-attachments/assets/62874f71-43d3-4ab7-bfe0-cbc873d7a567"><img src="https://github.com/user-attachments/assets/62874f71-43d3-4ab7-bfe0-cbc873d7a567" width="200" alt="poster_menu" /></a>
+<a href="https://github.com/user-attachments/assets/cd6fdd71-65d1-4079-b56e-e291c712112e"><img src="https://github.com/user-attachments/assets/cd6fdd71-65d1-4079-b56e-e291c712112e" width="200" alt="poster_live" /></a>
+<a href="https://github.com/user-attachments/assets/620e9d8c-8e71-4cb8-9e81-a20dba885578"><img src="https://github.com/user-attachments/assets/620e9d8c-8e71-4cb8-9e81-a20dba885578" width="200" alt="poster_add" /></a>
+
+### 🖥️ Landscape & Player
+<a href="https://github.com/user-attachments/assets/a5f6973b-f8d5-44b1-a85e-6a0d50f76d5a"><img src="https://github.com/user-attachments/assets/a5f6973b-f8d5-44b1-a85e-6a0d50f76d5a" width="360" alt="poster_landscape" /></a>
+<a href="https://github.com/user-attachments/assets/f9ecdaa8-326b-4571-b6a0-385058d9f8d6"><img src="https://github.com/user-attachments/assets/f9ecdaa8-326b-4571-b6a0-385058d9f8d6" width="360" alt="poster_player" /></a>
+
+## ✨ Features
 
 ### 📺 Sources
 - **Xtream Codes** (live, movies, series), **M3U / M3U8** playlists and **Jellyfin** servers
