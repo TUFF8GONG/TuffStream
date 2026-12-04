@@ -59,7 +59,6 @@ All channel, movie and series names in the screenshots are fictional demo conten
 
 <p align="center">
   <img src="docs/screenshots/sports.png" width="230" alt="Sports info">
-  <img src="docs/screenshots/menu.png" width="230" alt="Accounts, themes, languages">
   <img src="docs/screenshots/add.png" width="230" alt="Add account">
   <img src="docs/screenshots/themes.png" width="230" alt="Themes">
 </p>
