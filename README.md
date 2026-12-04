@@ -4,6 +4,12 @@
 
 TuffStream connects to your own Xtream Codes provider, M3U playlist or Jellyfin server and gives you a fast, beautiful, frosted-glass interface built with Jetpack Compose. It works on phones, tablets and Android TV.
 
+<p align="center">
+  <img src="docs/screenshots/live.png" width="260" alt="Live TV">
+  <img src="docs/screenshots/movies.png" width="260" alt="Movies with IMDb ratings">
+  <img src="docs/screenshots/series.png" width="260" alt="Series page">
+</p>
+
 > TuffStream is a player only. It does not provide, host or sell any content. You bring your own sources.
 
 ---
@@ -45,6 +51,24 @@ TuffStream connects to your own Xtream Codes provider, M3U playlist or Jellyfin 
 ### ▶️ Playback
 - Powered by **libVLC** for wide codec and stream support
 - Landscape player with simple, touch-friendly controls
+
+---
+
+## 🖼 Screenshots
+
+All channel, movie and series names in the screenshots are fictional demo content.
+
+<p align="center">
+  <img src="docs/screenshots/sports.png" width="230" alt="Sports info">
+  <img src="docs/screenshots/menu.png" width="230" alt="Accounts, themes, languages">
+  <img src="docs/screenshots/add.png" width="230" alt="Add account">
+  <img src="docs/screenshots/themes.png" width="230" alt="Themes">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/player.png" width="480" alt="Player">
+  <img src="docs/screenshots/landscape.png" width="480" alt="Landscape Live TV">
+</p>
 
 ---
 
