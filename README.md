@@ -5,7 +5,6 @@
 TuffStream connects to your own Xtream Codes provider, M3U playlist or Jellyfin server and gives you a fast, beautiful, frosted-glass interface built with Jetpack Compose. It works on phones, tablets and Android TV.
 
 <p align="center">
-  <img src="docs/screenshots/live.png" width="260" alt="Live TV">
   <img src="docs/screenshots/movies.png" width="260" alt="Movies with IMDb ratings">
   <img src="docs/screenshots/series.png" width="260" alt="Series page">
 </p>
