@@ -869,6 +869,8 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                     UpdateSection()
                     if (feedbackOpen) {
                         var msg by remember { mutableStateOf("") }
+                        val crashText = remember { CrashLog.read(aboutCtx) }
+                        var attachCrash by remember { mutableStateOf(true) }
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = { feedbackOpen = false },
                             title = { Text(L.t("Geri bildirim", "Send Feedback")) },
@@ -880,6 +882,18 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
                                         placeholder = { Text(L.t("Hata, öneri veya düşünceni yaz…", "Describe a bug, idea or thought…")) }
                                     )
+                                    if (crashText != null) {
+                                        Row(
+                                            Modifier.fillMaxWidth().clickable { attachCrash = !attachCrash },
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            androidx.compose.material3.Checkbox(checked = attachCrash, onCheckedChange = { attachCrash = it })
+                                            Text(
+                                                L.t("Son çökme kaydını ekle", "Add latest crash log"),
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                    }
                                     Spacer(Modifier.height(8.dp))
                                     Text(
                                         L.t(
@@ -892,13 +906,28 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                             },
                             confirmButton = {
                                 androidx.compose.material3.TextButton(
-                                    enabled = msg.isNotBlank(),
+                                    enabled = msg.isNotBlank() || (crashText != null && attachCrash),
                                     onClick = {
                                         val ver = runCatching { aboutCtx.packageManager.getPackageInfo(aboutCtx.packageName, 0).versionName }.getOrNull() ?: "?"
-                                        val body = msg.trim() + "\n\n---\nApp: v" + ver +
+                                        var body = msg.trim() + "\n\n---\nApp: v" + ver +
                                             "\nAndroid: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")" +
                                             "\nDevice: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
-                                        val title = msg.trim().lineSequence().first().take(70)
+                                        if (crashText != null && attachCrash) {
+                                            // Adres satırı sınırı yüzünden başı eklenir; tamamı panoya kopyalanır
+                                            val cut = crashText.length > 1800
+                                            body += "\n\n<details><summary>Crash log</summary>\n\n```\n" + crashText.take(1800) +
+                                                (if (cut) "\n… (truncated)" else "") + "\n```\n</details>"
+                                            runCatching {
+                                                val cm = aboutCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", crashText))
+                                            }
+                                            if (cut) android.widget.Toast.makeText(
+                                                aboutCtx,
+                                                L.t("Kaydın tamamı panoya kopyalandı; gerekirse sayfaya yapıştır.", "Full log copied to clipboard; paste it into the issue if needed."),
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                        val title = msg.trim().lineSequence().firstOrNull().orEmpty().take(70).ifBlank { "Crash report" }
                                         uriHandler.openUri(
                                             "https://github.com/TUFF8GONG/TuffStream/issues/new?labels=feedback&title=" +
                                                 android.net.Uri.encode(title) + "&body=" + android.net.Uri.encode(body)
