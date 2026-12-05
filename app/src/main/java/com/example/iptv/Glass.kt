@@ -4,6 +4,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -133,6 +134,67 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
                 drawContent()
             }
         }
+
+/** Android 13+ için sıvı cam mercek (AGSL): merkezde büyütme, kenarda kırılma, renk ayrışması ve kenar ışığı. */
+@androidx.annotation.RequiresApi(33)
+object LensFx {
+    private const val SRC = """
+uniform shader content;
+uniform float2 size;
+uniform float radius;
+uniform float bevel;
+uniform float magnify;
+uniform float strength;
+
+half4 main(float2 p) {
+    float2 c = size * 0.5;
+    float2 q = p - c;
+    float2 b = c - float2(radius, radius);
+    float2 d = abs(q) - b;
+    float outside = length(max(d, float2(0.0, 0.0)));
+    float sdf = outside + min(max(d.x, d.y), 0.0) - radius;
+    float edge = 1.0 - clamp(-sdf / bevel, 0.0, 1.0);
+    float2 g;
+    if (d.x > 0.0 && d.y > 0.0) {
+        g = normalize(d) * sign(q);
+    } else if (d.x > d.y) {
+        g = float2(sign(q.x), 0.0);
+    } else {
+        g = float2(0.0, sign(q.y));
+    }
+    float e2 = edge * edge;
+    float2 base = c + q / magnify;
+    float2 off = -g * (strength * e2);
+    float disp = 0.28;
+    float2 lo = float2(1.0, 1.0);
+    float2 hi = size - float2(1.0, 1.0);
+    float2 s0 = clamp(base + off * (1.0 + disp), lo, hi);
+    float2 s1 = clamp(base + off, lo, hi);
+    float2 s2 = clamp(base + off * (1.0 - disp), lo, hi);
+    half3 col = half3(content.eval(s0).r, content.eval(s1).g, content.eval(s2).b);
+    float2 L = normalize(float2(-0.5, -0.85));
+    float lit = max(dot(g, L), 0.0);
+    float lit2 = max(dot(g, -L), 0.0);
+    float rim = pow(edge, 5.0);
+    col += half3(0.55 * rim * lit + 0.20 * rim * lit2);
+    return half4(col, 1.0);
+}
+"""
+
+    fun newShader(): Any = android.graphics.RuntimeShader(SRC)
+
+    fun effect(shader: Any, w: Float, h: Float, dp: Float): androidx.compose.ui.graphics.RenderEffect {
+        val sh = shader as android.graphics.RuntimeShader
+        sh.setFloatUniform("size", w, h)
+        sh.setFloatUniform("radius", minOf(w, h) / 2f)
+        sh.setFloatUniform("bevel", 16f * dp)
+        sh.setFloatUniform("magnify", 1.35f)
+        sh.setFloatUniform("strength", 12f * dp)
+        val lens = android.graphics.RenderEffect.createRuntimeShaderEffect(sh, "content")
+        val blur = android.graphics.RenderEffect.createBlurEffect(3f * dp, 3f * dp, android.graphics.Shader.TileMode.CLAMP)
+        return android.graphics.RenderEffect.createChainEffect(lens, blur).asComposeRenderEffect()
+    }
+}
 
 /** Tüm ekranların ortak zemini: tema arka planı + yan güvenli alanlar (yatay modda çentik/gezinme çubuğu). */
 @Composable
@@ -370,6 +432,7 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
     val lens by animateFloatAsState(if (sel) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "lens")
     val bd = LocalBackdrops.current
     val pos = remember { floatArrayOf(0f, 0f) }
+    val lensShader = remember { if (Build.VERSION.SDK_INT >= 33) try { LensFx.newShader() } catch (_: Throwable) { null } else null }
     Box(
         modifier
             .clip(CircleShape)
@@ -383,13 +446,15 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
                     .matchParentSize()
                     .graphicsLayer {
                         alpha = lens
-                        if (Build.VERSION.SDK_INT >= 31) {
+                        if (Build.VERSION.SDK_INT >= 33 && lensShader != null) {
+                            renderEffect = LensFx.effect(lensShader, size.width, size.height, density)
+                        } else if (Build.VERSION.SDK_INT >= 31) {
                             renderEffect = androidx.compose.ui.graphics.BlurEffect(6f, 6f, androidx.compose.ui.graphics.TileMode.Clamp)
                         }
                     }
                     .drawBehind {
                         bd.content.tickState.value // içerik değişince yeniden çiz
-                        val k = 1.45f
+                        val k = if (Build.VERSION.SDK_INT >= 33 && lensShader != null) 1f else 1.45f
                         val cx = size.width / 2f
                         val cy = size.height / 2f
                         drawIntoCanvas { cv ->
