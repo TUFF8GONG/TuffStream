@@ -1,5 +1,6 @@
 package com.example.iptv
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -419,25 +420,24 @@ fun GlassSortPill(label: String, description: String, height: Dp, fixedWidth: Bo
     }
 }
 
-/** Başlık: sığmazsa yazı tipi ölçülerek küçülür (her dilde tam görünür). */
+/** Başlık: sığmazsa gerçek yerleşim sonucuna bakılarak adım adım küçülür (her dilde ve her yazı boyutunda tam görünür). */
 @Composable
 fun ShrinkText(text: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
-    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
-        val maxPx = constraints.maxWidth
-        val bold = style.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-        val measured = remember(text, style, maxPx) {
-            measurer.measure(text, bold, maxLines = 1, softWrap = false).size.width
+    val bold = style.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    var scale by remember(text, style) { mutableStateOf(1f) }
+    var ready by remember(text, style) { mutableStateOf(false) }
+    Text(
+        text,
+        style = bold.copy(fontSize = style.fontSize * scale),
+        maxLines = 1,
+        softWrap = false,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+        modifier = modifier.drawWithContent { if (ready) drawContent() },
+        onTextLayout = { r ->
+            if (r.didOverflowWidth && scale > 0.4f) scale = (scale * 0.92f).coerceAtLeast(0.4f)
+            else ready = true
         }
-        val scale = if (maxPx > 0 && measured > maxPx) (maxPx / measured.toFloat() * 0.96f).coerceAtLeast(0.45f) else 1f
-        Text(
-            text,
-            style = bold.copy(fontSize = style.fontSize * scale),
-            maxLines = 1,
-            softWrap = false,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Clip
-        )
-    }
+    )
 }
 
 /** "New" sıralama etiketinin kısa çevirisi. */

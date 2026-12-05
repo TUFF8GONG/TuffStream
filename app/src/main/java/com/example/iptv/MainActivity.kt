@@ -865,6 +865,8 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                         Spacer(Modifier.width(8.dp))
                         Text(L.t("Geri bildirim gönder", "Send Feedback"))
                     }
+                    Spacer(Modifier.height(8.dp))
+                    UpdateSection()
                     if (feedbackOpen) {
                         var msg by remember { mutableStateOf("") }
                         androidx.compose.material3.AlertDialog(
