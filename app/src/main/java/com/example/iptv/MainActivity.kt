@@ -878,7 +878,8 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                         Text(L.t("Geri bildirim gönder", "Send Feedback"))
                     }
                     Text(
-                        LensDebug.rec + "\n" + LensDebug.lens,
+                        "mod " + LensDebug.mode + " (dokun: değiştir)\n" + LensDebug.rec + "\n" + LensDebug.lens + "\nroot=" + androidx.compose.ui.platform.LocalView.current.width + "x" + androidx.compose.ui.platform.LocalView.current.height,
+                        modifier = Modifier.clickable { LensDebug.mode = (LensDebug.mode + 1) % 4 },
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.5f)
                     )

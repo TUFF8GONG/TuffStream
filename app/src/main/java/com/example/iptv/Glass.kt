@@ -91,6 +91,9 @@ class Backdrop {
     @Volatile var oy = 0f
     val tickState = mutableStateOf(0)
     var counter = 0
+    @Volatile var coords: androidx.compose.ui.layout.LayoutCoordinates? = null
+    @Volatile var w = 0
+    @Volatile var h = 0
 }
 
 @androidx.annotation.RequiresApi(29)
@@ -110,6 +113,8 @@ object BackdropRn {
 }
 
 object LensDebug {
+    /** 0 = shader, 1 = yalnız bulanık+büyütme, 2 = ham büyütme, 3 = düz test rengi */
+    var mode by mutableStateOf(0)
     @Volatile var rec = "rec: -"
     @Volatile var lens = "lens: -"
 }
@@ -126,11 +131,13 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
         .onGloballyPositioned { c ->
             val p = c.positionInRoot()
             b.ox = p.x; b.oy = p.y
+            b.coords = c
         }
         .drawWithContent {
             val node = b.node
             val w = size.width.toInt()
             val h = size.height.toInt()
+            b.w = w; b.h = h
             if (node == null || Build.VERSION.SDK_INT < 29 || w <= 0 || h <= 0) {
                 drawContent()
             } else {
@@ -463,12 +470,18 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
     val color = if (sel) primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
     val lens by animateFloatAsState(if (sel) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "lens")
     val bd = LocalBackdrops.current
-    val pos = remember { floatArrayOf(0f, 0f) }
+    val pos = remember { floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f) } // [0,1] kök, [2,3] arka plan, [4,5] içerik (kendi koordinatlarında)
     val lensShader = remember { if (Build.VERSION.SDK_INT >= 33) try { LensFx.newShader() } catch (_: Throwable) { null } else null }
     Box(
         modifier
             .clip(CircleShape)
-            .onGloballyPositioned { co -> val p = co.positionInRoot(); pos[0] = p.x; pos[1] = p.y }
+            .onGloballyPositioned { co ->
+                val p = co.positionInRoot(); pos[0] = p.x; pos[1] = p.y
+                try {
+                    bd?.bg?.coords?.takeIf { it.isAttached }?.let { r -> val q = r.localPositionOf(co, androidx.compose.ui.geometry.Offset.Zero); pos[2] = q.x; pos[3] = q.y }
+                    bd?.content?.coords?.takeIf { it.isAttached }?.let { r -> val q = r.localPositionOf(co, androidx.compose.ui.geometry.Offset.Zero); pos[4] = q.x; pos[5] = q.y }
+                } catch (_: Throwable) {}
+            }
             .clickable(onClick = onClick)
     ) {
         // Mercek: tabın arkasındaki içerik büyütülür ve bulanıklaştırılır
@@ -478,36 +491,38 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
                     .matchParentSize()
                     .graphicsLayer {
                         alpha = lens
-                        if (Build.VERSION.SDK_INT >= 33 && lensShader != null) {
+                        val m = LensDebug.mode
+                        if (m == 0 && Build.VERSION.SDK_INT >= 33 && lensShader != null) {
                             renderEffect = LensFx.effect(lensShader, size.width, size.height, density)
-                        } else if (Build.VERSION.SDK_INT >= 31) {
+                        } else if (m == 1 && Build.VERSION.SDK_INT >= 31) {
                             renderEffect = androidx.compose.ui.graphics.BlurEffect(6f, 6f, androidx.compose.ui.graphics.TileMode.Clamp)
                         }
                     }
                     .drawBehind {
                         bd.content.tickState.value // içerik değişince yeniden çiz
-                        val k = if (Build.VERSION.SDK_INT >= 33 && lensShader != null) 1f else 1.45f
+                        val m = LensDebug.mode
+                        val k = if (m == 0 && Build.VERSION.SDK_INT >= 33 && lensShader != null) 1f else 1.45f
+                        if (m == 3) drawRect(Color.Magenta.copy(alpha = 0.7f))
                         val cx = size.width / 2f
                         val cy = size.height / 2f
                         drawIntoCanvas { cv ->
                             val nc = cv.nativeCanvas
-                            nc.save()
-                            nc.translate(cx, cy)
-                            nc.scale(k, k)
-                            nc.translate(-(pos[0] + cx), -(pos[1] + cy))
                             for (b in listOf(bd.bg, bd.content)) {
                                 val n = b.node
-                                if (b.ready && n != null && Build.VERSION.SDK_INT >= 29) {
+                                val rx = if (b === bd.bg) pos[2] else pos[4]
+                                val ry = if (b === bd.bg) pos[3] else pos[5]
+                                if (m != 3 && b.ready && n != null && Build.VERSION.SDK_INT >= 29) {
                                     nc.save()
-                                    nc.translate(b.ox, b.oy)
+                                    nc.translate(cx, cy)
+                                    nc.scale(k, k)
+                                    nc.translate(-(rx + cx), -(ry + cy))
                                     val r = BackdropRn.draw(nc, n)
                                     nc.restore()
-                                    if (b === bd.content) LensDebug.lens = "lens drew=" + r + " hw=" + nc.isHardwareAccelerated + " pos=" + pos[0].toInt() + "," + pos[1].toInt() + " org=" + b.ox.toInt() + "," + b.oy.toInt()
+                                    if (b === bd.content) LensDebug.lens = "lens drew=" + r + " rel=" + rx.toInt() + "," + ry.toInt() + " size=" + b.w + "x" + b.h + " tab=" + size.width.toInt() + "x" + size.height.toInt()
                                 } else if (b === bd.content) {
                                     LensDebug.lens = "lens notready ready=" + b.ready + " node=" + (n != null)
                                 }
                             }
-                            nc.restore()
                         }
                         // hafif ışık: cam hissi
                         drawRect(Color.White.copy(alpha = 0.07f))
