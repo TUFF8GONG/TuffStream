@@ -145,10 +145,16 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
                 try {
                     val rc = BackdropRn.begin(node, w, h)
                     try {
+                        // İçeriği kendi çizim bağlamının tuvaline yönlendir (yeni bir CanvasDrawScope içeriği yakalamaz)
                         val scope = this@drawWithContent
-                        androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
-                            scope, layoutDirection, androidx.compose.ui.graphics.Canvas(rc), size
-                        ) { scope.drawContent() }
+                        val dc = scope.drawContext
+                        val prev = dc.canvas
+                        dc.canvas = androidx.compose.ui.graphics.Canvas(rc)
+                        try {
+                            scope.drawContent()
+                        } finally {
+                            dc.canvas = prev
+                        }
                         ok = true
                     } finally {
                         BackdropRn.end(node)
