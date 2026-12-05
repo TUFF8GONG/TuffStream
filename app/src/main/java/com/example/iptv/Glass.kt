@@ -115,6 +115,9 @@ object BackdropRn {
 /** Cam mercek efekti açık/kapalı (çökme algılanırsa kendiliğinden kapanır). */
 object LensPref {
     var enabled by mutableStateOf(true)
+    /** Açılıştan kısa süre sonra true olur: ilk karelerde mercek çizilmez (soğuk açılışta yerel çökme görüldü). */
+    var warm by mutableStateOf(false)
+    val active: Boolean get() = enabled && warm
     fun load(ctx: Context) {
         try { enabled = ctx.getSharedPreferences("lens", Context.MODE_PRIVATE).getBoolean("on", true) } catch (_: Throwable) {}
     }
@@ -143,7 +146,7 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
             val w = size.width.toInt()
             val h = size.height.toInt()
             b.w = w; b.h = h
-            if (node == null || Build.VERSION.SDK_INT < 29 || w <= 0 || h <= 0 || !LensPref.enabled) {
+            if (node == null || Build.VERSION.SDK_INT < 29 || w <= 0 || h <= 0 || !LensPref.active) {
                 drawContent()
             } else {
                 var ok = false
@@ -252,6 +255,8 @@ class LensHolder {
     val node: Any? = if (Build.VERSION.SDK_INT >= 33) { try { BackdropRn.create() } catch (_: Throwable) { null } } else null
     val shader: Any? = if (Build.VERSION.SDK_INT >= 33) { try { LensFx.newShader() } catch (_: Throwable) { null } } else null
     val pos = FloatArray(4) // [0,1] arka plan, [2,3] liste içindeki konum
+    private var effW = 0
+    private var effH = 0
 
     fun update(co: androidx.compose.ui.layout.LayoutCoordinates, bd: Backdrops) {
         try {
@@ -273,6 +278,8 @@ class LensHolder {
         val h = scope.size.height.toInt()
         if (w <= 0 || h <= 0) return
         bd.content.tickState.value // içerik değişince yeniden çiz
+        // Henüz hiçbir şey kaydedilmediyse boş düğümü efektle çizme
+        if (!bd.bg.ready && !bd.content.ready) return
         n.setPosition(0, 0, w, h)
         val rc = n.beginRecording(w, h)
         val cx = w / 2f
@@ -292,7 +299,10 @@ class LensHolder {
         } finally {
             n.endRecording()
         }
-        n.setRenderEffect(LensFx.androidEffect(sh, w.toFloat(), h.toFloat(), scope.density))
+        if (effW != w || effH != h) {
+            n.setRenderEffect(LensFx.androidEffect(sh, w.toFloat(), h.toFloat(), scope.density))
+            effW = w; effH = h
+        }
         scope.drawIntoCanvas { c ->
             val nc = c.nativeCanvas
             if (nc.isHardwareAccelerated) nc.drawRenderNode(n)
@@ -304,7 +314,7 @@ class LensHolder {
 fun Modifier.lensGlass(shape: Shape = CircleShape, purple: Boolean = false): Modifier {
     val base = this.glass(shape, purple)
     val bd = LocalBackdrops.current
-    if (bd == null || Build.VERSION.SDK_INT < 33 || !LensPref.enabled) return base
+    if (bd == null || Build.VERSION.SDK_INT < 33 || !LensPref.active) return base
     val dark = LocalIsDark.current
     val holder = remember { LensHolder() }
     if (holder.node == null || holder.shader == null) return base
@@ -568,7 +578,7 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
             .clickable(onClick = onClick)
     ) {
         // Mercek: tabın arkasındaki içerik büyütülür ve bulanıklaştırılır
-        if (lens > 0.01f && bd != null && LensPref.enabled) {
+        if (lens > 0.01f && bd != null && LensPref.active) {
             Box(
                 Modifier
                     .matchParentSize()

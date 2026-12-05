@@ -33,7 +33,7 @@ object CrashLog {
                 "TuffStream native exit\n" + java.util.Date(e.timestamp) + "\nreason: " + name + " status=" + e.status +
                     "\nimportance=" + e.importance + " pss=" + e.pss + "KB rss=" + e.rss + "KB" +
                     "\nSDK " + android.os.Build.VERSION.SDK_INT + " " + android.os.Build.MODEL +
-                    "\n\n" + scrub((e.description ?: "").take(1500))
+                    "\n\n" + scrub((e.description ?: "").take(1500)) + "\n\n" + tombstoneText(e)
             )
             if (name == "CRASH_NATIVE" || name == "SIGNALED") {
                 // Büyük olasılıkla çizim (GPU) kaynaklı: cam mercek efektini güvenlik için kapat
@@ -42,6 +42,26 @@ object CrashLog {
             }
         } catch (_: Throwable) {
         }
+    }
+
+    /** Yerel çökme izinden (tombstone) okunabilir metin parçalarını çıkarır (hangi kütüphane/işlev çöktü). */
+    private fun tombstoneText(e: android.app.ApplicationExitInfo): String = try {
+        val bytes = e.traceInputStream?.use { it.readBytes() } ?: ByteArray(0)
+        val sb = StringBuilder()
+        val run = StringBuilder()
+        for (b in bytes) {
+            val ch = (b.toInt() and 0xff)
+            if (ch in 32..126) run.append(ch.toChar())
+            else {
+                if (run.length >= 8) sb.append(run).append('\n')
+                run.setLength(0)
+            }
+            if (sb.length > 3500) break
+        }
+        if (run.length >= 8 && sb.length <= 3500) sb.append(run)
+        if (sb.isEmpty()) "(trace yok)" else "trace:\n" + sb.toString().take(3500)
+    } catch (_: Throwable) {
+        "(trace okunamadı)"
     }
 
     fun install(ctx: Context) {

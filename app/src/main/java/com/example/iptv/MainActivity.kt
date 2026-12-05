@@ -527,6 +527,7 @@ fun MainScreen(vm: MainViewModel) {
     var topTick by remember { mutableStateOf(0) }
     var miniV by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { PlayerSession.recentSink = { t, id -> vm.addRecent(t, id) } }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(1500); LensPref.warm = true }
 
     // Aşağı kaydırırken üst/alt menüler solar; kaydırma durunca ya da yukarı kaydırınca hemen geri gelir
     var chromeVisible by remember { mutableStateOf(true) }
