@@ -3,6 +3,10 @@ package com.example.iptv
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.draw
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -77,17 +81,71 @@ fun ContentType.icon(): ImageVector = when (this) {
     ContentType.MUSIC -> Icons.Filled.MusicNote
 }
 
+/** Arka plan yakalama: tabın altındaki içerik (arka plan + liste) Picture olarak kaydedilir, seçili tabda büyütülüp bulanık gösterilir. */
+class Backdrop {
+    val picture = android.graphics.Picture()
+    @Volatile var ready = false
+    @Volatile var ox = 0f
+    @Volatile var oy = 0f
+    val tickState = mutableStateOf(0)
+    var counter = 0
+}
+
+class Backdrops {
+    val bg = Backdrop()
+    val content = Backdrop()
+}
+
+val LocalBackdrops = androidx.compose.runtime.compositionLocalOf<Backdrops?> { null }
+
+fun Modifier.recordBackdrop(b: Backdrop): Modifier =
+    this
+        .onGloballyPositioned { c ->
+            val p = c.positionInRoot()
+            b.ox = p.x; b.oy = p.y
+        }
+        .drawWithContent {
+            val w = size.width.toInt()
+            val h = size.height.toInt()
+            var ok = false
+            if (w > 0 && h > 0) {
+                try {
+                    val rc = b.picture.beginRecording(w, h)
+                    try {
+                        draw(
+                            this, layoutDirection, androidx.compose.ui.graphics.Canvas(rc), size
+                        ) { this@drawWithContent.drawContent() }
+                        ok = true
+                    } finally {
+                        b.picture.endRecording()
+                    }
+                } catch (_: Throwable) {
+                    ok = false
+                }
+            }
+            if (ok) {
+                drawIntoCanvas { it.nativeCanvas.drawPicture(b.picture) }
+                b.ready = true
+                b.counter++
+                b.tickState.value = b.counter // yalnızca yazılır (okunmaz): mercek yeniden çizilsin
+            } else {
+                drawContent()
+            }
+        }
+
 /** Tüm ekranların ortak zemini: tema arka planı + yan güvenli alanlar (yatay modda çentik/gezinme çubuğu). */
 @Composable
 fun ScreenSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val fancy = LocalGlassTheme.current
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val backdrops = remember { Backdrops() }
     Surface(
         modifier.fillMaxSize(),
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
         Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().recordBackdrop(backdrops.bg)) {
             if (fancy) {
                 val bg = when (LocalThemeMode.current) {
                     ThemeMode.RED -> if (landscape) R.drawable.bg_red_land else R.drawable.bg_red_port
@@ -103,6 +161,7 @@ fun ScreenSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit
             } else {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
             }
+            }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -110,7 +169,7 @@ fun ScreenSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit
                         WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
                     )
             ) {
-                content()
+                CompositionLocalProvider(LocalBackdrops provides backdrops) { content() }
             }
         }
     }
@@ -308,89 +367,103 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
     val primary = MaterialTheme.colorScheme.primary
     val color = if (sel) primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
     val lens by animateFloatAsState(if (sel) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "lens")
-    Column(
+    val bd = LocalBackdrops.current
+    val pos = remember { floatArrayOf(0f, 0f) }
+    Box(
         modifier
             .clip(CircleShape)
-            // Seçili sekme: cam mercek (iç dolgu + parlak kenar + kırılma yayları)
-            .drawBehind {
-                if (lens > 0.01f) {
-                    drawRect(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(primary.copy(alpha = 0.36f * lens), primary.copy(alpha = 0.12f * lens))
-                        )
-                    )
-                    drawRect(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.30f * lens), Color.Transparent),
-                            endY = size.height * 0.6f
-                        )
-                    )
-                }
-            }
+            .onGloballyPositioned { co -> val p = co.positionInRoot(); pos[0] = p.x; pos[1] = p.y }
             .clickable(onClick = onClick)
-            .drawWithContent {
-                drawContent()
-                if (lens > 0.01f) {
-                    val h = size.height
-                    val w = size.width
-                    val sw = 1.2.dp.toPx()
-                    // dış parlak kenar
-                    drawRoundRect(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.85f * lens), Color.White.copy(alpha = 0.10f * lens))
-                        ),
-                        topLeft = androidx.compose.ui.geometry.Offset(sw / 2, sw / 2),
-                        size = androidx.compose.ui.geometry.Size(w - sw, h - sw),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(sw)
-                    )
-                    // mercek kalınlığı: iç ince halka
-                    val ins = 3.dp.toPx()
-                    drawRoundRect(
-                        Color.White.copy(alpha = 0.14f * lens),
-                        topLeft = androidx.compose.ui.geometry.Offset(ins, ins),
-                        size = androidx.compose.ui.geometry.Size(w - 2 * ins, h - 2 * ins),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius((h - 2 * ins) / 2),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
-                    )
-                    // kırılma yayları (sol üst parlak, sağ alt soluk)
-                    val a = 5.dp.toPx()
-                    val d = h - 2 * a
-                    if (d > 0f) {
-                        drawArc(
-                            Color.White.copy(alpha = 0.60f * lens), startAngle = 105f, sweepAngle = 150f, useCenter = false,
-                            topLeft = androidx.compose.ui.geometry.Offset(a, a),
-                            size = androidx.compose.ui.geometry.Size(d, d),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    ) {
+        // Mercek: tabın arkasındaki içerik büyütülür ve bulanıklaştırılır
+        if (lens > 0.01f && bd != null) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        alpha = lens
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            renderEffect = androidx.compose.ui.graphics.BlurEffect(6f, 6f, androidx.compose.ui.graphics.TileMode.Clamp)
+                        }
+                    }
+                    .drawBehind {
+                        bd.content.tickState.value // içerik değişince yeniden çiz
+                        val k = 1.45f
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        drawIntoCanvas { cv ->
+                            val nc = cv.nativeCanvas
+                            nc.save()
+                            nc.translate(cx, cy)
+                            nc.scale(k, k)
+                            nc.translate(-(pos[0] + cx), -(pos[1] + cy))
+                            for (b in listOf(bd.bg, bd.content)) {
+                                if (b.ready) {
+                                    nc.save()
+                                    nc.translate(b.ox, b.oy)
+                                    nc.drawPicture(b.picture)
+                                    nc.restore()
+                                }
+                            }
+                            nc.restore()
+                        }
+                        // hafif ışık: cam hissi
+                        drawRect(Color.White.copy(alpha = 0.07f))
+                    }
+            )
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    if (lens > 0.01f) {
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(primary.copy(alpha = 0.20f * lens), primary.copy(alpha = 0.06f * lens))
+                            )
                         )
-                        drawArc(
-                            Color.White.copy(alpha = 0.32f * lens), startAngle = -75f, sweepAngle = 150f, useCenter = false,
-                            topLeft = androidx.compose.ui.geometry.Offset(w - h + a, a),
-                            size = androidx.compose.ui.geometry.Size(d, d),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.22f * lens), Color.Transparent),
+                                endY = size.height * 0.55f
+                            )
                         )
                     }
                 }
-            }
-            .padding(vertical = androidx.compose.ui.unit.lerp(8.dp, 10.dp, c)),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // Büyüteç etkisi: seçili sekmenin simgesi hafifçe büyür
-        Icon(
-            t.icon(), t.title,
-            Modifier.graphicsLayer { val k = 1f + 0.16f * lens; scaleX = k; scaleY = k },
-            tint = color
-        )
-        Box(
-            Modifier
-                .height(androidx.compose.ui.unit.lerp(16.dp, 0.dp, c))
-                .alpha(1f - c)
-                .clipToBounds()
+                .drawWithContent {
+                    drawContent()
+                    if (lens > 0.01f) {
+                        val sw = 1.2.dp.toPx()
+                        drawRoundRect(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.85f * lens), Color.White.copy(alpha = 0.12f * lens))
+                            ),
+                            topLeft = androidx.compose.ui.geometry.Offset(sw / 2, sw / 2),
+                            size = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(sw)
+                        )
+                    }
+                }
+                .padding(vertical = androidx.compose.ui.unit.lerp(8.dp, 10.dp, c)),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                t.title, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1,
-                modifier = Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
+            Icon(
+                t.icon(), t.title,
+                Modifier.graphicsLayer { val k = 1f + 0.16f * lens; scaleX = k; scaleY = k },
+                tint = color
             )
+            Box(
+                Modifier
+                    .height(androidx.compose.ui.unit.lerp(16.dp, 0.dp, c))
+                    .alpha(1f - c)
+                    .clipToBounds()
+            ) {
+                Text(
+                    t.title, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1,
+                    modifier = Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
+                )
+            }
         }
     }
 }

@@ -543,6 +543,8 @@ fun MainScreen(vm: MainViewModel) {
         LaunchedEffect(vm.activeId, vm.api) { if (vm.api?.types?.contains(ContentType.MUSIC) == true) vm.load(ContentType.MUSIC) }
         val miniExtra = if (Music.hasMedia && !Music.expanded) 72.dp else 0.dp
         val cur = if (tab in tabs) tab else tabs.first()
+        val lensBd = LocalBackdrops.current
+        Box(if (lensBd != null) Modifier.fillMaxSize().recordBackdrop(lensBd.content) else Modifier.fillMaxSize()) {
         if (vm.offline && !vm.items.containsKey(cur)) {
             OfflineScreen(
                 vm,
@@ -561,6 +563,7 @@ fun MainScreen(vm: MainViewModel) {
                 scrollTopTick = topTick,
                 onCollapsed = { miniV = it }
             )
+        }
         }
 
         // Alt menü: aşağı kaydırınca küçülür, yukarı kaydırınca ya da menüye dokununca açılır
