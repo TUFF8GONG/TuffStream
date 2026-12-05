@@ -189,17 +189,26 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         splash.setOnExitAnimationListener { provider ->
-            val root = provider.view
-            val icon = provider.iconView
-            // Önce hafifçe küçül, sonra TV simgesi yumuşakça büyüyerek uygulamaya açıl
-            icon.animate().scaleX(0.9f).scaleY(0.9f).setDuration(140)
-                .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .withEndAction {
-                    icon.animate().scaleX(16f).scaleY(16f).alpha(0f).setDuration(520)
-                        .setInterpolator(android.view.animation.AccelerateInterpolator(1.6f)).start()
-                    root.animate().alpha(0f).setStartDelay(160).setDuration(380)
+            try {
+                val root = provider.view
+                val icon: android.view.View? = try { provider.iconView } catch (e: Throwable) { null }
+                if (icon == null) {
+                    root.animate().alpha(0f).setDuration(250)
                         .withEndAction { provider.remove() }.start()
-                }.start()
+                } else {
+                    // Önce hafifçe küçül, sonra TV simgesi yumuşakça büyüyerek uygulamaya açıl
+                    icon.animate().scaleX(0.9f).scaleY(0.9f).setDuration(140)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator())
+                        .withEndAction {
+                            icon.animate().scaleX(16f).scaleY(16f).alpha(0f).setDuration(520)
+                                .setInterpolator(android.view.animation.AccelerateInterpolator(1.6f)).start()
+                            root.animate().alpha(0f).setStartDelay(160).setDuration(380)
+                                .withEndAction { provider.remove() }.start()
+                        }.start()
+                }
+            } catch (e: Throwable) {
+                try { provider.remove() } catch (_: Throwable) {}
+            }
         }
         CrashLog.install(this)
         Tv.detect(this)

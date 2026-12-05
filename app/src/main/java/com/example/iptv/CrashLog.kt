@@ -18,7 +18,7 @@ object CrashLog {
                 e.printStackTrace(PrintWriter(sw))
                 file(app).writeText(
                     "TuffStream crash\n" + java.util.Date() + "\nthread: " + t.name + "\nSDK " +
-                        android.os.Build.VERSION.SDK_INT + " " + android.os.Build.MODEL + "\n\n" + sw.toString().take(12000)
+                        android.os.Build.VERSION.SDK_INT + " " + android.os.Build.MODEL + "\n\n" + scrub(sw.toString()).take(12000)
                 )
             } catch (_: Throwable) {
             }
@@ -26,6 +26,11 @@ object CrashLog {
         }
     }
 
-    fun read(ctx: Context): String? = try { file(ctx).takeIf { it.exists() }?.readText() } catch (_: Exception) { null }
+    /** Adres, kullanıcı adı, şifre, token gibi bilgileri kayıttan temizler. */
+    private fun scrub(t: String): String = t
+        .replace(Regex("https?://[^\\s\"')>]+"), "<url>")
+        .replace(Regex("(?i)(username|password|user|pass|token|api_key|apikey)=[^&\\s]+"), "$1=<hidden>")
+
+    fun read(ctx: Context): String? = try { file(ctx).takeIf { it.exists() }?.readText()?.let { scrub(it) } } catch (_: Exception) { null }
     fun clear(ctx: Context) { try { file(ctx).delete() } catch (_: Exception) { } }
 }
