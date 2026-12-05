@@ -543,8 +543,6 @@ fun MainScreen(vm: MainViewModel) {
         LaunchedEffect(vm.activeId, vm.api) { if (vm.api?.types?.contains(ContentType.MUSIC) == true) vm.load(ContentType.MUSIC) }
         val miniExtra = if (Music.hasMedia && !Music.expanded) 72.dp else 0.dp
         val cur = if (tab in tabs) tab else tabs.first()
-        val lensBd = LocalBackdrops.current
-        Box(if (lensBd != null) Modifier.fillMaxSize().recordBackdrop(lensBd.content) else Modifier.fillMaxSize()) {
         if (vm.offline && !vm.items.containsKey(cur)) {
             OfflineScreen(
                 vm,
@@ -563,7 +561,6 @@ fun MainScreen(vm: MainViewModel) {
                 scrollTopTick = topTick,
                 onCollapsed = { miniV = it }
             )
-        }
         }
 
         // Alt menü: aşağı kaydırınca küçülür, yukarı kaydırınca ya da menüye dokununca açılır
@@ -691,7 +688,7 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                 Icon(Icons.Filled.AccountCircle, L.t("Hesabım", "My account"), Modifier.size(22.dp))
             }
         } else {
-            GlassIconButton(Icons.Filled.AccountCircle, L.t("Hesabım", "My account"), size = size, width = width) { open = true }
+            GlassIconButton(Icons.Filled.AccountCircle, L.t("Hesabım", "My account"), size = size, width = width, lens = true) { open = true }
         }
 
         if (open) {
@@ -877,12 +874,6 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                         Spacer(Modifier.width(8.dp))
                         Text(L.t("Geri bildirim gönder", "Send Feedback"))
                     }
-                    Text(
-                        "mod " + LensDebug.mode + " (dokun: değiştir)\n" + LensDebug.rec + "\n" + LensDebug.lens + "\nroot=" + androidx.compose.ui.platform.LocalView.current.width + "x" + androidx.compose.ui.platform.LocalView.current.height,
-                        modifier = Modifier.clickable { LensDebug.mode = (LensDebug.mode + 1) % 4 },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.5f)
-                    )
                     Spacer(Modifier.height(8.dp))
                     var storageOpen by remember { mutableStateOf(false) }
                     OutlinedButton(onClick = { storageOpen = true }) {
@@ -1181,11 +1172,11 @@ private fun TopButtons(vm: MainViewModel, type: ContentType, size: Dp) {
     val s = size
     val w = s * 1.45f
     Row(horizontalArrangement = Arrangement.spacedBy(if (live) 6.dp else 8.dp)) {
-        GlassIconButton(Icons.Filled.Refresh, L.t("Yenile", "Refresh"), size = s, width = w) { vm.load(type, force = true) }
+        GlassIconButton(Icons.Filled.Refresh, L.t("Yenile", "Refresh"), size = s, width = w, lens = true) { vm.load(type, force = true) }
         if (!live) {
             val ctx = LocalContext.current
             val isNew = vm.isSortNew(type)
-            GlassSortPill(if (isNew) sortNewLabel() else "Az", L.t("Sıralama", "Sort"), s, fixedWidth = isNew) {
+            GlassSortPill(if (isNew) sortNewLabel() else "Az", L.t("Sıralama", "Sort"), s, fixedWidth = isNew, lens = true) {
                 vm.toggleSortNew(type)
                 android.widget.Toast.makeText(
                     ctx,
@@ -1195,9 +1186,9 @@ private fun TopButtons(vm: MainViewModel, type: ContentType, size: Dp) {
             }
         }
         if (live) {
-            GlassIconButton(Icons.Filled.EmojiEvents, L.t("Maçlar", "Matches"), size = s, width = w) { vm.openFootball() }
+            GlassIconButton(Icons.Filled.EmojiEvents, L.t("Maçlar", "Matches"), size = s, width = w, lens = true) { vm.openFootball() }
         }
-        GlassIconButton(Icons.Filled.Star, L.t("Favoriler", "Favorites"), size = s, width = w, tint = Gold) { vm.showFavorites = true }
+        GlassIconButton(Icons.Filled.Star, L.t("Favoriler", "Favorites"), size = s, width = w, tint = Gold, lens = true) { vm.showFavorites = true }
         AccountButton(vm, s, w)
     }
 }
@@ -1397,6 +1388,8 @@ fun ContentScreen(
             gridState.animateScrollToItem(0)
         }
     }
+    val lensBd = LocalBackdrops.current
+    val listRec: Modifier = if (lensBd != null) Modifier.recordBackdrop(lensBd.content) else Modifier
     Box(
         Modifier.fillMaxSize()
             .pointerInput(Unit) {
@@ -1418,7 +1411,7 @@ fun ContentScreen(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(if (landscape) 130.dp else 110.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().then(listRec),
                         state = gridState,
                         contentPadding = PaddingValues(start = 12.dp + startPad, end = 12.dp, top = topPad, bottom = bottomPad),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1470,7 +1463,7 @@ fun ContentScreen(
                         live -> GridCells.Fixed(if (landscape) 2 else 1)
                         else -> GridCells.Adaptive(if (landscape) 130.dp else 110.dp)
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(listRec),
                     state = gridState,
                     contentPadding = PaddingValues(start = 12.dp + startPad, end = if (showStrip) 34.dp else 12.dp, top = topPad, bottom = bottomPad),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1565,7 +1558,7 @@ fun ContentScreen(
         ) {
             if (landscape) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlassSearchField(query, { vm.searchQuery = it }, Modifier.weight(1f), height = 44.dp)
+                    GlassSearchField(query, { vm.searchQuery = it }, Modifier.weight(1f), height = 44.dp, lens = true)
                     Spacer(Modifier.width(8.dp))
                     TopButtons(vm, type, 42.dp)
                 }
@@ -1594,13 +1587,13 @@ fun ContentScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                GlassSearchField(query, { vm.searchQuery = it }, Modifier.fillMaxWidth(), height = 48.dp)
+                GlassSearchField(query, { vm.searchQuery = it }, Modifier.fillMaxWidth(), height = 48.dp, lens = true)
             }
             Spacer(Modifier.height(8.dp))
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .glass(CircleShape)
+                    .lensGlass(CircleShape)
                     .padding(start = 8.dp, top = if (landscape) 6.dp else 8.dp, bottom = if (landscape) 6.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

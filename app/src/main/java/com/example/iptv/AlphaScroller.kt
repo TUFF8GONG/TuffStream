@@ -61,7 +61,7 @@ fun AlphaScroller(
     val onJumpLatest by rememberUpdatedState(onJump)
     val presentLatest by rememberUpdatedState(present)
     val primary = MaterialTheme.colorScheme.primary
-    val glassBg = Modifier.glass(RoundedCornerShape(14.dp))
+    val glassBg = Modifier.lensGlass(RoundedCornerShape(14.dp))
 
     // Kullanılabilir yüksekliğe göre harf aralığı: her harf en az ~13dp yer bulsun
     val innerDp = with(density) { heightPx.toDp() }
@@ -193,7 +193,7 @@ fun FastScrollBar(
 
     Box(modifier.width(34.dp).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
         Box(Modifier.padding(end = 2.dp).fillMaxHeight().width(24.dp)) {
-            Box(Modifier.fillMaxSize().then(Modifier.glass(RoundedCornerShape(14.dp))))
+            Box(Modifier.fillMaxSize().then(Modifier.lensGlass(RoundedCornerShape(14.dp))))
             Box(
                 Modifier
                     .fillMaxSize()

@@ -112,13 +112,6 @@ object BackdropRn {
     }
 }
 
-object LensDebug {
-    /** 0 = shader, 1 = yalnız bulanık+büyütme, 2 = ham büyütme, 3 = düz test rengi */
-    var mode by mutableStateOf(0)
-    @Volatile var rec = "rec: -"
-    @Volatile var lens = "lens: -"
-}
-
 class Backdrops {
     val bg = Backdrop()
     val content = Backdrop()
@@ -161,13 +154,11 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
                     }
                 } catch (e: Throwable) {
                     ok = false
-                    LensDebug.rec = "rec EXC " + e.toString().take(90)
                 }
                 if (ok) {
                     b.ready = true
                     b.counter++
                     b.tickState.value = b.counter // yalnızca yazılır (okunmaz): mercek yeniden çizilsin
-                    LensDebug.rec = "rec ok (ayrı kayıt) " + w + "x" + h
                 }
                 // Asıl ekran normal çizilir; kayıt düğümü yalnızca mercek tarafından kullanılır (iki ayrı ebeveyn olmaz)
                 drawContent()
@@ -226,17 +217,92 @@ half4 main(float2 p) {
 
     fun newShader(): Any = android.graphics.RuntimeShader(SRC)
 
-    fun effect(shader: Any, w: Float, h: Float, dp: Float): androidx.compose.ui.graphics.RenderEffect {
+    fun androidEffect(shader: Any, w: Float, h: Float, dp: Float): android.graphics.RenderEffect {
         val sh = shader as android.graphics.RuntimeShader
+        val m = minOf(w, h)
         sh.setFloatUniform("size", w, h)
-        sh.setFloatUniform("radius", minOf(w, h) / 2f)
-        sh.setFloatUniform("bevel", 16f * dp)
+        sh.setFloatUniform("radius", m / 2f)
+        sh.setFloatUniform("bevel", minOf(16f * dp, m * 0.30f))
         sh.setFloatUniform("magnify", 1.35f)
-        sh.setFloatUniform("strength", 12f * dp)
+        sh.setFloatUniform("strength", minOf(12f * dp, m * 0.22f))
         val lens = android.graphics.RenderEffect.createRuntimeShaderEffect(sh, "content")
         val blur = android.graphics.RenderEffect.createBlurEffect(3f * dp, 3f * dp, android.graphics.Shader.TileMode.CLAMP)
-        return android.graphics.RenderEffect.createChainEffect(lens, blur).asComposeRenderEffect()
+        return android.graphics.RenderEffect.createChainEffect(lens, blur)
     }
+
+    fun effect(shader: Any, w: Float, h: Float, dp: Float): androidx.compose.ui.graphics.RenderEffect =
+        androidEffect(shader, w, h, dp).asComposeRenderEffect()
+}
+
+
+/** Üst düğmeler, arama, kategori çubuğu ve A-Z listesi için: glass + arkadaki listenin büyütülmüş/bulanık kırılma görüntüsü. */
+class LensHolder {
+    val node: Any? = if (Build.VERSION.SDK_INT >= 33) { try { BackdropRn.create() } catch (_: Throwable) { null } } else null
+    val shader: Any? = if (Build.VERSION.SDK_INT >= 33) { try { LensFx.newShader() } catch (_: Throwable) { null } } else null
+    val pos = FloatArray(4) // [0,1] arka plan, [2,3] liste içindeki konum
+
+    fun update(co: androidx.compose.ui.layout.LayoutCoordinates, bd: Backdrops) {
+        try {
+            bd.bg.coords?.takeIf { it.isAttached }?.let { r ->
+                val q = r.localPositionOf(co, androidx.compose.ui.geometry.Offset.Zero); pos[0] = q.x; pos[1] = q.y
+            }
+            bd.content.coords?.takeIf { it.isAttached }?.let { r ->
+                val q = r.localPositionOf(co, androidx.compose.ui.geometry.Offset.Zero); pos[2] = q.x; pos[3] = q.y
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, bd: Backdrops) {
+        val n = node as? android.graphics.RenderNode ?: return
+        val sh = shader ?: return
+        val w = scope.size.width.toInt()
+        val h = scope.size.height.toInt()
+        if (w <= 0 || h <= 0) return
+        bd.content.tickState.value // içerik değişince yeniden çiz
+        n.setPosition(0, 0, w, h)
+        val rc = n.beginRecording(w, h)
+        val cx = w / 2f
+        val cy = h / 2f
+        try {
+            for (i in 0..1) {
+                val b = if (i == 0) bd.bg else bd.content
+                val bn = b.node as? android.graphics.RenderNode
+                if (b.ready && bn != null) {
+                    rc.save()
+                    rc.translate(cx, cy)
+                    rc.translate(-(pos[i * 2] + cx), -(pos[i * 2 + 1] + cy))
+                    rc.drawRenderNode(bn)
+                    rc.restore()
+                }
+            }
+        } finally {
+            n.endRecording()
+        }
+        n.setRenderEffect(LensFx.androidEffect(sh, w.toFloat(), h.toFloat(), scope.density))
+        scope.drawIntoCanvas { c ->
+            val nc = c.nativeCanvas
+            if (nc.isHardwareAccelerated) nc.drawRenderNode(n)
+        }
+    }
+}
+
+@Composable
+fun Modifier.lensGlass(shape: Shape = CircleShape, purple: Boolean = false): Modifier {
+    val base = this.glass(shape, purple)
+    val bd = LocalBackdrops.current
+    if (bd == null || Build.VERSION.SDK_INT < 33) return base
+    val dark = LocalIsDark.current
+    val holder = remember { LensHolder() }
+    if (holder.node == null || holder.shader == null) return base
+    val veil = if (dark) Color(0xFF14102E).copy(alpha = 0.30f) else Color.White.copy(alpha = 0.28f)
+    return base
+        .onGloballyPositioned { co -> holder.update(co, bd) }
+        .drawBehind {
+            holder.draw(this, bd)
+            drawRect(veil)
+        }
 }
 
 /** Tüm ekranların ortak zemini: tema arka planı + yan güvenli alanlar (yatay modda çentik/gezinme çubuğu). */
@@ -336,12 +402,13 @@ fun GlassIconButton(
     size: Dp = 44.dp,
     width: Dp = size,
     tint: Color = MaterialTheme.colorScheme.onSurface,
+    lens: Boolean = false,
     onClick: () -> Unit
 ) {
     // width > size ise "All" çipi gibi yatay hap şekli, değilse yumuşak kare
     val shape = if (width > size) CircleShape else RoundedCornerShape(size * 0.34f)
     Box(
-        modifier.size(width, size).glass(shape).clickable(onClick = onClick),
+        modifier.size(width, size).then(if (lens) Modifier.lensGlass(shape) else Modifier.glass(shape)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, description, Modifier.size(size * 0.5f), tint = tint)
@@ -361,11 +428,11 @@ fun FavButton(fav: Boolean, modifier: Modifier = Modifier, size: Dp = 40.dp, onC
 }
 
 @Composable
-fun GlassSearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, height: Dp = 48.dp) {
+fun GlassSearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, height: Dp = 48.dp, lens: Boolean = false) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        modifier.height(height).glass(RoundedCornerShape(height / 2)).padding(horizontal = 14.dp),
+        modifier.height(height).then(if (lens) Modifier.lensGlass(RoundedCornerShape(height / 2)) else Modifier.glass(RoundedCornerShape(height / 2))).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Icons.Filled.Search, null, tint = muted)
@@ -495,18 +562,15 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
                     .matchParentSize()
                     .graphicsLayer {
                         alpha = lens
-                        val m = LensDebug.mode
-                        if (m == 0 && Build.VERSION.SDK_INT >= 33 && lensShader != null) {
+                        if (Build.VERSION.SDK_INT >= 33 && lensShader != null) {
                             renderEffect = LensFx.effect(lensShader, size.width, size.height, density)
-                        } else if (m == 1 && Build.VERSION.SDK_INT >= 31) {
+                        } else if (Build.VERSION.SDK_INT >= 31) {
                             renderEffect = androidx.compose.ui.graphics.BlurEffect(6f, 6f, androidx.compose.ui.graphics.TileMode.Clamp)
                         }
                     }
                     .drawBehind {
                         bd.content.tickState.value // içerik değişince yeniden çiz
-                        val m = LensDebug.mode
-                        val k = if (m == 0 && Build.VERSION.SDK_INT >= 33 && lensShader != null) 1f else 1.45f
-                        if (m == 3) drawRect(Color.Magenta.copy(alpha = 0.7f))
+                        val k = if (Build.VERSION.SDK_INT >= 33 && lensShader != null) 1f else 1.45f
                         val cx = size.width / 2f
                         val cy = size.height / 2f
                         drawIntoCanvas { cv ->
@@ -515,16 +579,13 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
                                 val n = b.node
                                 val rx = if (b === bd.bg) pos[2] else pos[4]
                                 val ry = if (b === bd.bg) pos[3] else pos[5]
-                                if (m != 3 && b.ready && n != null && Build.VERSION.SDK_INT >= 29) {
+                                if (b.ready && n != null && Build.VERSION.SDK_INT >= 29) {
                                     nc.save()
                                     nc.translate(cx, cy)
                                     nc.scale(k, k)
                                     nc.translate(-(rx + cx), -(ry + cy))
                                     val r = BackdropRn.draw(nc, n)
                                     nc.restore()
-                                    if (b === bd.content) LensDebug.lens = "lens drew=" + r + " rel=" + rx.toInt() + "," + ry.toInt() + " size=" + b.w + "x" + b.h + " tab=" + size.width.toInt() + "x" + size.height.toInt()
-                                } else if (b === bd.content) {
-                                    LensDebug.lens = "lens notready ready=" + b.ready + " node=" + (n != null)
                                 }
                             }
                         }
@@ -661,7 +722,7 @@ fun rememberKeyboardDismiss(): () -> Unit {
 
 /** Cam hap: yazı + yukarı/aşağı oklar (sıralama düğmesi). */
 @Composable
-fun GlassSortPill(label: String, description: String, height: Dp, fixedWidth: Boolean = false, onClick: () -> Unit) {
+fun GlassSortPill(label: String, description: String, height: Dp, fixedWidth: Boolean = false, lens: Boolean = false, onClick: () -> Unit) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     // "New" etiketinin çevirisi uzunsa yazı küçülür; düğme boyutu değişmez
     val fs = when {
@@ -672,7 +733,7 @@ fun GlassSortPill(label: String, description: String, height: Dp, fixedWidth: Bo
     }
     Row(
         Modifier.height(height).then(if (fixedWidth) Modifier.width(height * 1.6f) else Modifier)
-            .glass(CircleShape).clickable(onClick = onClick).padding(start = 10.dp, end = 8.dp),
+            .then(if (lens) Modifier.lensGlass(CircleShape) else Modifier.glass(CircleShape)).clickable(onClick = onClick).padding(start = 10.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
