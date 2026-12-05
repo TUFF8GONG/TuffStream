@@ -109,6 +109,11 @@ object BackdropRn {
     }
 }
 
+object LensDebug {
+    @Volatile var rec = "rec: -"
+    @Volatile var lens = "lens: -"
+}
+
 class Backdrops {
     val bg = Backdrop()
     val content = Backdrop()
@@ -141,11 +146,13 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
                     } finally {
                         BackdropRn.end(node)
                     }
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
                     ok = false
+                    LensDebug.rec = "rec EXC " + e.toString().take(90)
                 }
                 var drew = false
                 if (ok) drawIntoCanvas { drew = BackdropRn.draw(it.nativeCanvas, node) }
+                if (ok) LensDebug.rec = "rec ok drew=" + drew + " " + w + "x" + h
                 if (drew) {
                     b.ready = true
                     b.counter++
@@ -493,8 +500,11 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
                                 if (b.ready && n != null && Build.VERSION.SDK_INT >= 29) {
                                     nc.save()
                                     nc.translate(b.ox, b.oy)
-                                    BackdropRn.draw(nc, n)
+                                    val r = BackdropRn.draw(nc, n)
                                     nc.restore()
+                                    if (b === bd.content) LensDebug.lens = "lens drew=" + r + " hw=" + nc.isHardwareAccelerated + " pos=" + pos[0].toInt() + "," + pos[1].toInt() + " org=" + b.ox.toInt() + "," + b.oy.toInt()
+                                } else if (b === bd.content) {
+                                    LensDebug.lens = "lens notready ready=" + b.ready + " node=" + (n != null)
                                 }
                             }
                             nc.restore()

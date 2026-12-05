@@ -877,6 +877,11 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                         Spacer(Modifier.width(8.dp))
                         Text(L.t("Geri bildirim gönder", "Send Feedback"))
                     }
+                    Text(
+                        LensDebug.rec + "\n" + LensDebug.lens,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.5f)
+                    )
                     Spacer(Modifier.height(8.dp))
                     var storageOpen by remember { mutableStateOf(false) }
                     OutlinedButton(onClick = { storageOpen = true }) {
