@@ -44,22 +44,26 @@ object CrashLog {
         }
     }
 
-    /** Yerel çökme izinden (tombstone) okunabilir metin parçalarını çıkarır (hangi kütüphane/işlev çöktü). */
+    /** Yerel çökme izinden (tombstone) okunabilir metin parçalarını çıkarır; gürültülü (ART/libc/boş bekleyen iş parçacığı) satırlar elenir. */
     private fun tombstoneText(e: android.app.ApplicationExitInfo): String = try {
         val bytes = e.traceInputStream?.use { it.readBytes() } ?: ByteArray(0)
-        val sb = StringBuilder()
+        val noise = Regex("art::|libart|libc\\.so|boot\\.oat|nterp|vdex|libopenjdk|art_jni|art_quick|__start_thread|__pthread|CreateCallback|__ppoll|^poll|syscall|core-oj|Unsafe_park|LockSupport|AbstractQueued|/apex/|/data/app/|/system/|SocketInputStream|NET_Timeout|^2[%./?b]")
+        val seen = LinkedHashSet<String>()
         val run = StringBuilder()
+        fun flush() {
+            if (run.length >= 6) {
+                val r = run.toString()
+                if (!noise.containsMatchIn(r)) seen.add(r)
+            }
+            run.setLength(0)
+        }
         for (b in bytes) {
             val ch = (b.toInt() and 0xff)
-            if (ch in 32..126) run.append(ch.toChar())
-            else {
-                if (run.length >= 8) sb.append(run).append('\n')
-                run.setLength(0)
-            }
-            if (sb.length > 3500) break
+            if (ch in 32..126) run.append(ch.toChar()) else flush()
         }
-        if (run.length >= 8 && sb.length <= 3500) sb.append(run)
-        if (sb.isEmpty()) "(trace yok)" else "trace:\n" + sb.toString().take(3500)
+        flush()
+        val out = seen.joinToString("\n")
+        if (out.isEmpty()) "(trace yok)" else "trace (" + bytes.size + " bayt):\n" + out.take(7000)
     } catch (_: Throwable) {
         "(trace okunamadı)"
     }
