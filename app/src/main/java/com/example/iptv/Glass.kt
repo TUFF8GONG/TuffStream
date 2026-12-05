@@ -157,16 +157,14 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
                     ok = false
                     LensDebug.rec = "rec EXC " + e.toString().take(90)
                 }
-                var drew = false
-                if (ok) drawIntoCanvas { drew = BackdropRn.draw(it.nativeCanvas, node) }
-                if (ok) LensDebug.rec = "rec ok drew=" + drew + " " + w + "x" + h
-                if (drew) {
+                if (ok) {
                     b.ready = true
                     b.counter++
                     b.tickState.value = b.counter // yalnızca yazılır (okunmaz): mercek yeniden çizilsin
-                } else {
-                    drawContent()
+                    LensDebug.rec = "rec ok (ayrı kayıt) " + w + "x" + h
                 }
+                // Asıl ekran normal çizilir; kayıt düğümü yalnızca mercek tarafından kullanılır (iki ayrı ebeveyn olmaz)
+                drawContent()
             }
         }
 
