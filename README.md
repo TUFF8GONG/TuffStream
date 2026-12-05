@@ -29,7 +29,7 @@ TuffStream connects to your own Xtream Codes provider, M3U playlist or Jellyfin 
 
 ### 🎵 Jellyfin Music
 - Dedicated **Music** tab with albums and singles
-- Full-screen frosted album art, Spotify-style Now Playing screen with queue
+- Full-screen frosted album art.
 - **Background playback**, gapless transitions and a media notification with lock-screen controls, powered by Google **Media3**
 
 ### ⚽ Sports Info
@@ -50,7 +50,7 @@ TuffStream connects to your own Xtream Codes provider, M3U playlist or Jellyfin 
 ### ▶️ Playback
 - Powered by **libVLC** for wide codec and stream support
 - Landscape player with simple, touch-friendly controls
-
+- External player selection. (supports vlc player) 
 ---
 
 ## 🖼 Screenshots
