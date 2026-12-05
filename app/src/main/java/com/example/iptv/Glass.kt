@@ -112,6 +112,18 @@ object BackdropRn {
     }
 }
 
+/** Cam mercek efekti açık/kapalı (çökme algılanırsa kendiliğinden kapanır). */
+object LensPref {
+    var enabled by mutableStateOf(true)
+    fun load(ctx: Context) {
+        try { enabled = ctx.getSharedPreferences("lens", Context.MODE_PRIVATE).getBoolean("on", true) } catch (_: Throwable) {}
+    }
+    fun set(ctx: Context, v: Boolean) {
+        enabled = v
+        try { ctx.getSharedPreferences("lens", Context.MODE_PRIVATE).edit().putBoolean("on", v).apply() } catch (_: Throwable) {}
+    }
+}
+
 class Backdrops {
     val bg = Backdrop()
     val content = Backdrop()
@@ -131,7 +143,7 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
             val w = size.width.toInt()
             val h = size.height.toInt()
             b.w = w; b.h = h
-            if (node == null || Build.VERSION.SDK_INT < 29 || w <= 0 || h <= 0) {
+            if (node == null || Build.VERSION.SDK_INT < 29 || w <= 0 || h <= 0 || !LensPref.enabled) {
                 drawContent()
             } else {
                 var ok = false
@@ -292,7 +304,7 @@ class LensHolder {
 fun Modifier.lensGlass(shape: Shape = CircleShape, purple: Boolean = false): Modifier {
     val base = this.glass(shape, purple)
     val bd = LocalBackdrops.current
-    if (bd == null || Build.VERSION.SDK_INT < 33) return base
+    if (bd == null || Build.VERSION.SDK_INT < 33 || !LensPref.enabled) return base
     val dark = LocalIsDark.current
     val holder = remember { LensHolder() }
     if (holder.node == null || holder.shader == null) return base
@@ -556,7 +568,7 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
             .clickable(onClick = onClick)
     ) {
         // Mercek: tabın arkasındaki içerik büyütülür ve bulanıklaştırılır
-        if (lens > 0.01f && bd != null) {
+        if (lens > 0.01f && bd != null && LensPref.enabled) {
             Box(
                 Modifier
                     .matchParentSize()

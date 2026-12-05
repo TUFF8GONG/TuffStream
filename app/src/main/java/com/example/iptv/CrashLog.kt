@@ -9,8 +9,44 @@ import java.io.StringWriter
 object CrashLog {
     private fun file(ctx: Context) = File(ctx.filesDir, "last_crash.txt")
 
+    /** Java istisnası olmadan ölen süreçler (yerel çökme, bellek vb.) için son çıkış nedenini kaydeder (Android 11+). */
+    private fun recordLastExit(ctx: Context) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        try {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val e = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 1).firstOrNull() ?: return
+            val prefs = ctx.getSharedPreferences("lens", Context.MODE_PRIVATE)
+            if (e.timestamp <= prefs.getLong("last_exit", 0L)) return
+            prefs.edit().putLong("last_exit", e.timestamp).apply()
+            val name = when (e.reason) {
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+                android.app.ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+                android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+                android.app.ApplicationExitInfo.REASON_ANR -> "ANR"
+                android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INIT_FAILURE"
+                else -> return
+            }
+            val fg = e.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+            if (!fg) return
+            file(ctx).writeText(
+                "TuffStream native exit\n" + java.util.Date(e.timestamp) + "\nreason: " + name + " status=" + e.status +
+                    "\nimportance=" + e.importance + " pss=" + e.pss + "KB rss=" + e.rss + "KB" +
+                    "\nSDK " + android.os.Build.VERSION.SDK_INT + " " + android.os.Build.MODEL +
+                    "\n\n" + scrub((e.description ?: "").take(1500))
+            )
+            if (name == "CRASH_NATIVE" || name == "SIGNALED") {
+                // Büyük olasılıkla çizim (GPU) kaynaklı: cam mercek efektini güvenlik için kapat
+                prefs.edit().putBoolean("on", false).apply()
+                LensPref.enabled = false
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     fun install(ctx: Context) {
         val app = ctx.applicationContext
+        recordLastExit(app)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {

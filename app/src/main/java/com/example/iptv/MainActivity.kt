@@ -210,6 +210,7 @@ class MainActivity : ComponentActivity() {
                 try { provider.remove() } catch (_: Throwable) {}
             }
         }
+        LensPref.load(this)
         CrashLog.install(this)
         Tv.detect(this)
         super.onCreate(savedInstanceState)
@@ -875,6 +876,10 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                         Text(L.t("Geri bildirim gönder", "Send Feedback"))
                     }
                     Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { LensPref.set(aboutCtx, !LensPref.enabled) }) {
+                        Text(L.t("Cam mercek efekti: ", "Glass lens effect: ") + (if (LensPref.enabled) L.t("Açık", "On") else L.t("Kapalı", "Off")))
+                    }
+                    Spacer(Modifier.height(8.dp))
                     var storageOpen by remember { mutableStateOf(false) }
                     OutlinedButton(onClick = { storageOpen = true }) {
                         Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
@@ -1126,7 +1131,7 @@ fun CategoryChip(
 private fun MiniBar(vm: MainViewModel, label: String, onExpand: () -> Unit, modifier: Modifier = Modifier) {
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
     Row(
-        modifier.height(44.dp).glass(CircleShape).padding(horizontal = 6.dp),
+        modifier.height(44.dp).lensGlass(CircleShape).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -1152,7 +1157,7 @@ private fun MiniBar(vm: MainViewModel, label: String, onExpand: () -> Unit, modi
 private fun MiniBarVertical(vm: MainViewModel, onExpand: () -> Unit, modifier: Modifier = Modifier) {
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
     Column(
-        modifier.width(44.dp).glass(RoundedCornerShape(22.dp)).padding(vertical = 4.dp),
+        modifier.width(44.dp).lensGlass(RoundedCornerShape(22.dp)).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
