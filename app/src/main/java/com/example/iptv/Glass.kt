@@ -84,12 +84,29 @@ fun ContentType.icon(): ImageVector = when (this) {
 
 /** Arka plan yakalama: tabın altındaki içerik (arka plan + liste) Picture olarak kaydedilir, seçili tabda büyütülüp bulanık gösterilir. */
 class Backdrop {
-    val picture = android.graphics.Picture()
+    /** Android 10+: RenderNode (donanım hızlandırmalı kayıt; alt katmanlar da doğru yakalanır). Daha eskide null. */
+    val node: Any? = if (Build.VERSION.SDK_INT >= 29) { try { BackdropRn.create() } catch (_: Throwable) { null } } else null
     @Volatile var ready = false
     @Volatile var ox = 0f
     @Volatile var oy = 0f
     val tickState = mutableStateOf(0)
     var counter = 0
+}
+
+@androidx.annotation.RequiresApi(29)
+object BackdropRn {
+    fun create(): Any = android.graphics.RenderNode("backdrop")
+    fun begin(n: Any, w: Int, h: Int): android.graphics.Canvas {
+        val r = n as android.graphics.RenderNode
+        r.setPosition(0, 0, w, h)
+        return r.beginRecording(w, h)
+    }
+    fun end(n: Any) { (n as android.graphics.RenderNode).endRecording() }
+    fun draw(c: android.graphics.Canvas, n: Any): Boolean {
+        if (!c.isHardwareAccelerated) return false
+        c.drawRenderNode(n as android.graphics.RenderNode)
+        return true
+    }
 }
 
 class Backdrops {
@@ -106,12 +123,15 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
             b.ox = p.x; b.oy = p.y
         }
         .drawWithContent {
+            val node = b.node
             val w = size.width.toInt()
             val h = size.height.toInt()
-            var ok = false
-            if (w > 0 && h > 0) {
+            if (node == null || Build.VERSION.SDK_INT < 29 || w <= 0 || h <= 0) {
+                drawContent()
+            } else {
+                var ok = false
                 try {
-                    val rc = b.picture.beginRecording(w, h)
+                    val rc = BackdropRn.begin(node, w, h)
                     try {
                         val scope = this@drawWithContent
                         androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
@@ -119,19 +139,20 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
                         ) { scope.drawContent() }
                         ok = true
                     } finally {
-                        b.picture.endRecording()
+                        BackdropRn.end(node)
                     }
                 } catch (_: Throwable) {
                     ok = false
                 }
-            }
-            if (ok) {
-                drawIntoCanvas { it.nativeCanvas.drawPicture(b.picture) }
-                b.ready = true
-                b.counter++
-                b.tickState.value = b.counter // yalnızca yazılır (okunmaz): mercek yeniden çizilsin
-            } else {
-                drawContent()
+                var drew = false
+                if (ok) drawIntoCanvas { drew = BackdropRn.draw(it.nativeCanvas, node) }
+                if (drew) {
+                    b.ready = true
+                    b.counter++
+                    b.tickState.value = b.counter // yalnızca yazılır (okunmaz): mercek yeniden çizilsin
+                } else {
+                    drawContent()
+                }
             }
         }
 
@@ -171,7 +192,11 @@ half4 main(float2 p) {
     float2 s0 = clamp(base + off * (1.0 + disp), lo, hi);
     float2 s1 = clamp(base + off, lo, hi);
     float2 s2 = clamp(base + off * (1.0 - disp), lo, hi);
-    half3 col = half3(content.eval(s0).r, content.eval(s1).g, content.eval(s2).b);
+    half4 c1 = content.eval(s1);
+    if (c1.a < 0.5) {
+        return half4(0.0, 0.0, 0.0, 0.0);
+    }
+    half3 col = half3(content.eval(s0).r, c1.g, content.eval(s2).b);
     float2 L = normalize(float2(-0.5, -0.85));
     float lit = max(dot(g, L), 0.0);
     float lit2 = max(dot(g, -L), 0.0);
@@ -464,10 +489,11 @@ private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, o
                             nc.scale(k, k)
                             nc.translate(-(pos[0] + cx), -(pos[1] + cy))
                             for (b in listOf(bd.bg, bd.content)) {
-                                if (b.ready) {
+                                val n = b.node
+                                if (b.ready && n != null && Build.VERSION.SDK_INT >= 29) {
                                     nc.save()
                                     nc.translate(b.ox, b.oy)
-                                    nc.drawPicture(b.picture)
+                                    BackdropRn.draw(nc, n)
                                     nc.restore()
                                 }
                             }
