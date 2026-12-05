@@ -3,6 +3,7 @@ package com.example.iptv
 import android.app.DownloadManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Downloading
@@ -97,16 +98,13 @@ fun DownloadButton(
                 CircularProgressIndicator(Modifier.size(size - 4.dp), strokeWidth = 2.dp)
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (state?.finished == true) L.t("İndirmeyi sil", "Delete download")
-                        else L.t("İndirmeyi iptal et", "Cancel download")
-                    )
-                },
-                onClick = { menu = false; onRemove() }
-            )
+        if (menu) GlassDialog({ menu = false }) {
+            DialogTitle(L.t("İndirme", "Download"))
+            GlassMenuRow(
+                if (state?.finished == true) L.t("İndirmeyi sil", "Delete download")
+                else L.t("İndirmeyi iptal et", "Cancel download"),
+                Icons.Filled.Delete
+            ) { menu = false; onRemove() }
         }
     }
 }

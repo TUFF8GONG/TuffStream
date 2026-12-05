@@ -1,6 +1,8 @@
 package com.example.iptv
 
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -305,15 +307,80 @@ private fun navProgress(compact: Boolean): Float {
 private fun NavTab(t: ContentType, sel: Boolean, c: Float, modifier: Modifier, onClick: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     val color = if (sel) primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+    val lens by animateFloatAsState(if (sel) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "lens")
     Column(
         modifier
             .clip(CircleShape)
-            .background(if (sel) primary.copy(alpha = 0.22f) else Color.Transparent)
+            // Seçili sekme: cam mercek (iç dolgu + parlak kenar + kırılma yayları)
+            .drawBehind {
+                if (lens > 0.01f) {
+                    drawRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(primary.copy(alpha = 0.36f * lens), primary.copy(alpha = 0.12f * lens))
+                        )
+                    )
+                    drawRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.30f * lens), Color.Transparent),
+                            endY = size.height * 0.6f
+                        )
+                    )
+                }
+            }
             .clickable(onClick = onClick)
+            .drawWithContent {
+                drawContent()
+                if (lens > 0.01f) {
+                    val h = size.height
+                    val w = size.width
+                    val sw = 1.2.dp.toPx()
+                    // dış parlak kenar
+                    drawRoundRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.85f * lens), Color.White.copy(alpha = 0.10f * lens))
+                        ),
+                        topLeft = androidx.compose.ui.geometry.Offset(sw / 2, sw / 2),
+                        size = androidx.compose.ui.geometry.Size(w - sw, h - sw),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(sw)
+                    )
+                    // mercek kalınlığı: iç ince halka
+                    val ins = 3.dp.toPx()
+                    drawRoundRect(
+                        Color.White.copy(alpha = 0.14f * lens),
+                        topLeft = androidx.compose.ui.geometry.Offset(ins, ins),
+                        size = androidx.compose.ui.geometry.Size(w - 2 * ins, h - 2 * ins),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius((h - 2 * ins) / 2),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+                    )
+                    // kırılma yayları (sol üst parlak, sağ alt soluk)
+                    val a = 5.dp.toPx()
+                    val d = h - 2 * a
+                    if (d > 0f) {
+                        drawArc(
+                            Color.White.copy(alpha = 0.60f * lens), startAngle = 105f, sweepAngle = 150f, useCenter = false,
+                            topLeft = androidx.compose.ui.geometry.Offset(a, a),
+                            size = androidx.compose.ui.geometry.Size(d, d),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        )
+                        drawArc(
+                            Color.White.copy(alpha = 0.32f * lens), startAngle = -75f, sweepAngle = 150f, useCenter = false,
+                            topLeft = androidx.compose.ui.geometry.Offset(w - h + a, a),
+                            size = androidx.compose.ui.geometry.Size(d, d),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        )
+                    }
+                }
+            }
             .padding(vertical = androidx.compose.ui.unit.lerp(8.dp, 10.dp, c)),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(t.icon(), t.title, tint = color)
+        // Büyüteç etkisi: seçili sekmenin simgesi hafifçe büyür
+        Icon(
+            t.icon(), t.title,
+            Modifier.graphicsLayer { val k = 1f + 0.16f * lens; scaleX = k; scaleY = k },
+            tint = color
+        )
         Box(
             Modifier
                 .height(androidx.compose.ui.unit.lerp(16.dp, 0.dp, c))

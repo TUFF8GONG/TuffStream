@@ -875,28 +875,91 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                         Text(L.t("Geri bildirim gönder", "Send Feedback"))
                     }
                     Spacer(Modifier.height(8.dp))
+                    var storageOpen by remember { mutableStateOf(false) }
+                    OutlinedButton(onClick = { storageOpen = true }) {
+                        Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(L.t("Depolamayı yönet", "Manage storage"))
+                    }
+                    var confirmDel by remember { mutableStateOf(false) }
+                    if (storageOpen) {
+                        val bytes = vm.downloadsBytes()
+                        val cnt = vm.downloadsCount()
+                        val gb = if (bytes >= 1_000_000_000L) String.format(java.util.Locale.US, "%.2f GB", bytes / 1e9)
+                                 else String.format(java.util.Locale.US, "%.1f MB", bytes / 1e6)
+                        GlassDialog({ storageOpen = false; confirmDel = false }) {
+                            DialogTitle(L.t("Depolamayı yönet", "Manage storage"))
+                            if (!confirmDel) {
+                                Text(L.t("İndirilen içerikler: ", "Downloaded content: ") + gb + " ($cnt)")
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    L.t("Klasör: Download/TuffStream Downloads", "Folder: Download/TuffStream Downloads"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.6f)
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = { storageOpen = false }) {
+                                        Text(L.t("Kapat", "Close"), color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    TextButton(enabled = cnt > 0, onClick = { confirmDel = true }) {
+                                        Text(L.t("Tümünü sil", "Delete all"), color = if (cnt > 0) Color(0xFFFF6B6B) else Color.White.copy(alpha = 0.3f))
+                                    }
+                                }
+                            } else {
+                                Text(L.t(
+                                    "Tüm indirilen içerikler ($gb) listeden ve telefondan silinecek. Bu işlem geri alınamaz.",
+                                    "All downloaded content ($gb) will be removed from the list and from your phone. This can't be undone."
+                                ))
+                                Spacer(Modifier.height(12.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = { confirmDel = false }) {
+                                        Text(L.t("Vazgeç", "Cancel"), color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    TextButton(onClick = { vm.removeAllDownloads(); confirmDel = false; storageOpen = false }) {
+                                        Text(L.t("Evet, sil", "Yes, delete"), color = Color(0xFFFF6B6B))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     UpdateSection()
                     if (feedbackOpen) {
                         var msg by remember { mutableStateOf("") }
                         val crashText = remember { CrashLog.read(aboutCtx) }
                         var attachCrash by remember { mutableStateOf(true) }
-                        androidx.compose.material3.AlertDialog(
-                            onDismissRequest = { feedbackOpen = false },
-                            title = { Text(L.t("Geri bildirim", "Send Feedback")) },
-                            text = {
-                                Column {
+                        GlassDialog({ feedbackOpen = false }) {
+                            DialogTitle(L.t("Geri bildirim", "Send Feedback"))
+                            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                                     androidx.compose.material3.OutlinedTextField(
                                         value = msg,
                                         onValueChange = { msg = it.take(1500) },
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                                        placeholder = { Text(L.t("Hata, öneri veya düşünceni yaz…", "Describe a bug, idea or thought…")) }
+                                        placeholder = { Text(L.t("Hata, öneri veya düşünceni yaz…", "Describe a bug, idea or thought…")) },
+                                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White,
+                                            cursorColor = MaterialTheme.colorScheme.primary,
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                            unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                                            focusedPlaceholderColor = Color.White.copy(alpha = 0.5f),
+                                            unfocusedPlaceholderColor = Color.White.copy(alpha = 0.5f)
+                                        )
                                     )
                                     if (crashText != null) {
                                         Row(
                                             Modifier.fillMaxWidth().clickable { attachCrash = !attachCrash },
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            androidx.compose.material3.Checkbox(checked = attachCrash, onCheckedChange = { attachCrash = it })
+                                            androidx.compose.material3.Checkbox(
+                                                checked = attachCrash, onCheckedChange = { attachCrash = it },
+                                                colors = androidx.compose.material3.CheckboxDefaults.colors(
+                                                    checkedColor = MaterialTheme.colorScheme.primary,
+                                                    uncheckedColor = Color.White.copy(alpha = 0.7f),
+                                                    checkmarkColor = Color.White
+                                                )
+                                            )
                                             Text(
                                                 L.t("Son çökme kaydını ekle", "Add latest crash log"),
                                                 style = MaterialTheme.typography.bodyMedium
@@ -909,11 +972,15 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                                             "GitHub'da yeni bir başlık (issue) olarak açılır. Göndermek için GitHub hesabı gerekir.",
                                             "Opens as a new issue on GitHub. A GitHub account is required to submit."
                                         ),
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.6f)
                                     )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                androidx.compose.material3.TextButton(onClick = { feedbackOpen = false }) {
+                                    Text(L.t("İptal", "Cancel"), color = MaterialTheme.colorScheme.primary)
                                 }
-                            },
-                            confirmButton = {
                                 androidx.compose.material3.TextButton(
                                     enabled = msg.isNotBlank() || (crashText != null && attachCrash),
                                     onClick = {
@@ -943,12 +1010,9 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                                         )
                                         feedbackOpen = false
                                     }
-                                ) { Text(L.t("Gönder", "Send")) }
-                            },
-                            dismissButton = {
-                                androidx.compose.material3.TextButton(onClick = { feedbackOpen = false }) { Text(L.t("İptal", "Cancel")) }
+                                ) { Text(L.t("Gönder", "Send"), color = MaterialTheme.colorScheme.primary) }
                             }
-                        )
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -983,6 +1047,20 @@ private fun AboutPill(text: String) {
 @Composable
 internal fun ColumnScope.DialogTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
+}
+
+@Composable
+internal fun GlassMenuRow(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, tint: Color = Color.White, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = tint)
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(text, color = tint)
+    }
 }
 
 @Composable
@@ -1023,32 +1101,22 @@ fun CategoryChip(
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.alpha(if (hidden) 0.5f else 1f)) {
         GlassChip(cat.name, selected, fav = fav, pinned = pinned, onClick = onClick, onLongClick = { menu = true })
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (fav) L.t("Favorilerden çıkar", "Remove from favorites")
-                        else L.t("Favorilere ekle (en üste sabitle)", "Add to favorites (pin to top)")
-                    )
-                },
-                leadingIcon = { Icon(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, null, tint = Gold) },
-                onClick = { menu = false; onToggleFav() }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (pinned) L.t("Varsayılanı kaldır", "Remove default")
-                        else L.t("Açılışta varsayılan yap", "Set as default on launch")
-                    )
-                },
-                leadingIcon = { Icon(Icons.Filled.PushPin, null) },
-                onClick = { menu = false; onToggleDefault() }
-            )
-            DropdownMenuItem(
-                text = { Text(if (hidden) L.t("Tekrar göster", "Show again") else L.t("Gizle (listenin sonuna at)", "Hide (move to end)")) },
-                leadingIcon = { Icon(if (hidden) Icons.Filled.Visibility else Icons.Filled.VisibilityOff, null) },
-                onClick = { menu = false; onToggleHidden() }
-            )
+        if (menu) GlassDialog({ menu = false }) {
+            DialogTitle(cat.name)
+            GlassMenuRow(
+                if (fav) L.t("Favorilerden çıkar", "Remove from favorites")
+                else L.t("Favorilere ekle (en üste sabitle)", "Add to favorites (pin to top)"),
+                if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, Gold
+            ) { menu = false; onToggleFav() }
+            GlassMenuRow(
+                if (pinned) L.t("Varsayılanı kaldır", "Remove default")
+                else L.t("Açılışta varsayılan yap", "Set as default on launch"),
+                Icons.Filled.PushPin
+            ) { menu = false; onToggleDefault() }
+            GlassMenuRow(
+                if (hidden) L.t("Tekrar göster", "Show again") else L.t("Gizle (listenin sonuna at)", "Hide (move to end)"),
+                if (hidden) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
+            ) { menu = false; onToggleHidden() }
         }
     }
 }

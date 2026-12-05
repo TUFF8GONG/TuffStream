@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.app.DownloadManager
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.widget.Toast
 import kotlinx.coroutines.delay
@@ -499,7 +500,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         downloads.filter { it.type == type }.map { it.itemId }.toSet()
 
     /** Tamamlanmış indirmenin dosya yolu (yoksa null) */
-    fun localPath(key: String): String? = dlStates[key]?.takeIf { it.finished }?.path
+    fun localPath(key: String): String? =
+        dlStates[key]?.takeIf { it.finished }?.path?.takeIf { try { File(it).canRead() } catch (_: Exception) { false } }
+
+    /** Tamamlanan indirmelerin toplam boyutu (bayt) */
+    fun downloadsBytes(): Long =
+        downloads.sumOf { e -> dlStates[e.key]?.takeIf { it.finished }?.let { maxOf(it.total, it.done) } ?: 0L }
+
+    fun downloadsCount(): Int = downloads.size
+
+    /** Tüm indirmeleri (dosyalarıyla birlikte) siler */
+    fun removeAllDownloads() {
+        downloads.toList().forEach { removeDownload(it.key) }
+    }
 
     fun startDownload(type: ContentType, item: Item, ep: Episode? = null) {
         val a = api ?: return
@@ -523,7 +536,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .setAllowedOverMetered(true)
                 .setAllowedOverRoaming(true)
                 .addRequestHeader("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
-                .setDestinationInExternalFilesDir(getApplication<Application>(), Environment.DIRECTORY_MOVIES, "TuffStream/$fileName")
+            if (Build.VERSION.SDK_INT >= 29) {
+                // Herkese açık İndirilenler klasörü: Download/TuffStream Downloads
+                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "TuffStream Downloads/$fileName")
+            } else {
+                // Eski Android'de izin gerektirmemesi için uygulama klasörü
+                req.setDestinationInExternalFilesDir(getApplication<Application>(), Environment.DIRECTORY_MOVIES, "TuffStream/$fileName")
+            }
             val id = dm.enqueue(req)
             downloads.add(DlEntry(key, type, item.id, ep?.id, title, fileName, id, item.icon))
             saveDownloads()
