@@ -6,7 +6,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.draw
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -112,9 +111,10 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
                 try {
                     val rc = b.picture.beginRecording(w, h)
                     try {
-                        draw(
-                            this, layoutDirection, androidx.compose.ui.graphics.Canvas(rc), size
-                        ) { this@drawWithContent.drawContent() }
+                        val scope = this@drawWithContent
+                        androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
+                            scope, layoutDirection, androidx.compose.ui.graphics.Canvas(rc), size
+                        ) { scope.drawContent() }
                         ok = true
                     } finally {
                         b.picture.endRecording()
