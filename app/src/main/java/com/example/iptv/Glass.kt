@@ -101,11 +101,11 @@ object LensPref {
     /** Gerçek arka plan efekti: RenderEffect gerektirir (Android 12+). */
     val active: Boolean get() = BACKDROP_LENS && enabled && Build.VERSION.SDK_INT >= 31
     fun load(ctx: Context) {
-        try { enabled = ctx.getSharedPreferences("lens", Context.MODE_PRIVATE).getBoolean("on", true) } catch (_: Throwable) {}
+        try { enabled = ctx.getSharedPreferences("lens2", Context.MODE_PRIVATE).getBoolean("on", true) } catch (_: Throwable) {}
     }
     fun set(ctx: Context, v: Boolean) {
         enabled = v
-        try { ctx.getSharedPreferences("lens", Context.MODE_PRIVATE).edit().putBoolean("on", v).apply() } catch (_: Throwable) {}
+        try { ctx.getSharedPreferences("lens2", Context.MODE_PRIVATE).edit().putBoolean("on", v).apply() } catch (_: Throwable) {}
     }
 }
 

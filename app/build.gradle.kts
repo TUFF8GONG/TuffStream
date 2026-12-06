@@ -14,7 +14,7 @@ android {
         targetSdk = 34
         // Her derlemede artan sürüm kodu: güncelleme olarak üstüne yüklenebilsin
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.0.9-beta1"   // her teslimde elle artırılır (1.0.4 -> 1.0.5 ...)
+        versionName = "1.0.9"   // her teslimde elle artırılır (1.0.4 -> 1.0.5 ...)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
