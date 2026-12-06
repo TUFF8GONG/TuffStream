@@ -22,7 +22,7 @@ jobs:
           packages: ''
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.7
+          gradle-version: 8.13
       # Sabit imza anahtarını GitHub Secrets'tan oluştur (güncellemeler üstüne yüklensin)
       - name: Restore keystore
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/tuffstream.jks"
