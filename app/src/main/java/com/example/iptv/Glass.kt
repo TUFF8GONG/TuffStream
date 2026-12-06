@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -86,6 +87,8 @@ fun ContentType.icon(): ImageVector = when (this) {
 class Backdrop {
     /** Android 10+: RenderNode (donanım hızlandırmalı kayıt; alt katmanlar da doğru yakalanır). Daha eskide null. */
     val node: Any? = if (Build.VERSION.SDK_INT >= 29) { try { BackdropRn.create() } catch (_: Throwable) { null } } else null
+    /** Üst yüzey katmanı (LensOverlay) için ayrı kayıt: her düğümün tek ebeveyni olsun. */
+    val node2: Any? = if (HEADER_LENS && Build.VERSION.SDK_INT >= 33) { try { BackdropRn.create() } catch (_: Throwable) { null } } else null
     @Volatile var ready = false
     @Volatile var ox = 0f
     @Volatile var oy = 0f
@@ -112,6 +115,12 @@ object BackdropRn {
     }
 }
 
+/**
+ * Üst düğme/arama/kategori/A-Z yüzeyleri için TEK tam ekran mercek katmanı (LensOverlay). Önceki tasarımda her yüzeyin ayrı
+ * mercek düğümü aynı RenderNode'u çizdiği için Xiaomi (MiBackgroundBlurBlend) cihazlarda RenderThread yığın taşmasıyla çöktü.
+ */
+const val HEADER_LENS = true
+
 /** Cam mercek efekti açık/kapalı (çökme algılanırsa kendiliğinden kapanır). */
 object LensPref {
     var enabled by mutableStateOf(true)
@@ -127,9 +136,24 @@ object LensPref {
     }
 }
 
+class LensItem(val shape: Shape) {
+    @Volatile var coords: androidx.compose.ui.layout.LayoutCoordinates? = null
+    @Volatile var alpha: () -> Float = { 1f }
+}
+
+class LensRegistry {
+    val items = LinkedHashMap<Int, LensItem>()
+    val version = mutableStateOf(0)
+    var overlayOn by mutableStateOf(false)
+    var nextId = 0
+}
+
+val LocalLensAlpha = staticCompositionLocalOf<() -> Float> { { 1f } }
+
 class Backdrops {
     val bg = Backdrop()
     val content = Backdrop()
+    val lens = LensRegistry()
 }
 
 val LocalBackdrops = androidx.compose.runtime.compositionLocalOf<Backdrops?> { null }
@@ -150,25 +174,29 @@ fun Modifier.recordBackdrop(b: Backdrop): Modifier =
                 drawContent()
             } else {
                 var ok = false
-                try {
-                    val rc = BackdropRn.begin(node, w, h)
+                for (idx in 0..1) {
+                    val target = if (idx == 0) node else b.node2
+                    if (target == null) continue
                     try {
-                        // İçeriği kendi çizim bağlamının tuvaline yönlendir (yeni bir CanvasDrawScope içeriği yakalamaz)
-                        val scope = this@drawWithContent
-                        val dc = scope.drawContext
-                        val prev = dc.canvas
-                        dc.canvas = androidx.compose.ui.graphics.Canvas(rc)
+                        val rc = BackdropRn.begin(target, w, h)
                         try {
-                            scope.drawContent()
+                            // İçeriği kendi çizim bağlamının tuvaline yönlendir (yeni bir CanvasDrawScope içeriği yakalamaz)
+                            val scope = this@drawWithContent
+                            val dc = scope.drawContext
+                            val prev = dc.canvas
+                            dc.canvas = androidx.compose.ui.graphics.Canvas(rc)
+                            try {
+                                scope.drawContent()
+                            } finally {
+                                dc.canvas = prev
+                            }
+                            if (idx == 0) ok = true
                         } finally {
-                            dc.canvas = prev
+                            BackdropRn.end(target)
                         }
-                        ok = true
-                    } finally {
-                        BackdropRn.end(node)
+                    } catch (_: Throwable) {
+                        if (idx == 0) ok = false
                     }
-                } catch (e: Throwable) {
-                    ok = false
                 }
                 if (ok) {
                     b.ready = true
@@ -250,81 +278,184 @@ half4 main(float2 p) {
 }
 
 
-/** Üst düğmeler, arama, kategori çubuğu ve A-Z listesi için: glass + arkadaki listenin büyütülmüş/bulanık kırılma görüntüsü. */
-class LensHolder {
-    val node: Any? = if (Build.VERSION.SDK_INT >= 33) { try { BackdropRn.create() } catch (_: Throwable) { null } } else null
-    val shader: Any? = if (Build.VERSION.SDK_INT >= 33) { try { LensFx.newShader() } catch (_: Throwable) { null } } else null
-    val pos = FloatArray(4) // [0,1] arka plan, [2,3] liste içindeki konum
-    private var effW = 0
-    private var effH = 0
-
-    fun update(co: androidx.compose.ui.layout.LayoutCoordinates, bd: Backdrops) {
-        try {
-            bd.bg.coords?.takeIf { it.isAttached }?.let { r ->
-                val q = r.localPositionOf(co, androidx.compose.ui.geometry.Offset.Zero); pos[0] = q.x; pos[1] = q.y
-            }
-            bd.content.coords?.takeIf { it.isAttached }?.let { r ->
-                val q = r.localPositionOf(co, androidx.compose.ui.geometry.Offset.Zero); pos[2] = q.x; pos[3] = q.y
-            }
-        } catch (_: Throwable) {
-        }
-    }
-
-    @androidx.annotation.RequiresApi(33)
-    fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, bd: Backdrops) {
-        val n = node as? android.graphics.RenderNode ?: return
-        val sh = shader ?: return
-        val w = scope.size.width.toInt()
-        val h = scope.size.height.toInt()
-        if (w <= 0 || h <= 0) return
-        bd.content.tickState.value // içerik değişince yeniden çiz
-        // Henüz hiçbir şey kaydedilmediyse boş düğümü efektle çizme
-        if (!bd.bg.ready && !bd.content.ready) return
-        n.setPosition(0, 0, w, h)
-        val rc = n.beginRecording(w, h)
-        val cx = w / 2f
-        val cy = h / 2f
-        try {
-            for (i in 0..1) {
-                val b = if (i == 0) bd.bg else bd.content
-                val bn = b.node as? android.graphics.RenderNode
-                if (b.ready && bn != null) {
-                    rc.save()
-                    rc.translate(cx, cy)
-                    rc.translate(-(pos[i * 2] + cx), -(pos[i * 2 + 1] + cy))
-                    rc.drawRenderNode(bn)
-                    rc.restore()
-                }
-            }
-        } finally {
-            n.endRecording()
-        }
-        if (effW != w || effH != h) {
-            n.setRenderEffect(LensFx.androidEffect(sh, w.toFloat(), h.toFloat(), scope.density))
-            effW = w; effH = h
-        }
-        scope.drawIntoCanvas { c ->
-            val nc = c.nativeCanvas
-            if (nc.isHardwareAccelerated) nc.drawRenderNode(n)
-        }
-    }
+/** Mercek yüzeyi: tint yok (arkadan LensOverlay görünür), yalnızca ince perde, parlaklık ve kenar. */
+@Composable
+fun Modifier.glassClear(shape: Shape): Modifier {
+    val dark = LocalIsDark.current
+    val veil = if (dark) Color(0xFF14102E).copy(alpha = 0.26f) else Color.White.copy(alpha = 0.24f)
+    val sheen = Color.White.copy(alpha = if (dark) 0.12f else 0.40f)
+    val edgeTop = Color.White.copy(alpha = if (dark) 0.55f else 0.95f)
+    val edgeBottom = Color.White.copy(alpha = if (dark) 0.10f else 0.25f)
+    return this
+        .clip(shape)
+        .background(veil)
+        .background(Brush.verticalGradient(listOf(sheen, Color.Transparent)))
+        .border(1.dp, Brush.verticalGradient(listOf(edgeTop, edgeBottom)), shape)
 }
 
 @Composable
 fun Modifier.lensGlass(shape: Shape = CircleShape, purple: Boolean = false): Modifier {
-    val base = this.glass(shape, purple)
     val bd = LocalBackdrops.current
-    if (bd == null || Build.VERSION.SDK_INT < 33 || !LensPref.active) return base
-    val dark = LocalIsDark.current
-    val holder = remember { LensHolder() }
-    if (holder.node == null || holder.shader == null) return base
-    val veil = if (dark) Color(0xFF14102E).copy(alpha = 0.30f) else Color.White.copy(alpha = 0.28f)
-    return base
-        .onGloballyPositioned { co -> holder.update(co, bd) }
-        .drawBehind {
-            holder.draw(this, bd)
-            drawRect(veil)
+    if (!HEADER_LENS || bd == null || Build.VERSION.SDK_INT < 33 || !LensPref.active || !bd.lens.overlayOn) {
+        return this.glass(shape, purple)
+    }
+    val item = remember { LensItem(shape) }
+    item.alpha = LocalLensAlpha.current
+    val id = remember { bd.lens.nextId++ }
+    DisposableEffect(bd) {
+        bd.lens.items[id] = item
+        bd.lens.version.value++
+        onDispose {
+            bd.lens.items.remove(id)
+            bd.lens.version.value++
         }
+    }
+    return this
+        .glassClear(shape)
+        .onGloballyPositioned { co ->
+            item.coords = co
+            bd.lens.version.value++
+        }
+}
+
+/** Birden çok cam yüzey için tek shader: her dikdörtgenin içinde büyütme, kenarda kırılma, renk ayrışması ve kenar ışığı. */
+@androidx.annotation.RequiresApi(33)
+object LensMulti {
+    private const val SRC = """
+uniform shader content;
+uniform float2 screen;
+uniform float count;
+uniform float dp;
+uniform float4 rects[16];
+uniform float4 info[16];
+
+half4 sampleAt(float2 s) {
+    return content.eval(clamp(s, float2(1.0, 1.0), screen - float2(1.0, 1.0)));
+}
+
+half4 main(float2 p) {
+    for (int i = 0; i < 16; i++) {
+        if (float(i) >= count) { break; }
+        float4 r = rects[i];
+        float4 inf = info[i];
+        float2 hs = r.zw * 0.5;
+        float2 c = r.xy + hs;
+        float2 q = p - c;
+        float rad = inf.x;
+        float2 b = hs - float2(rad, rad);
+        float2 d = abs(q) - b;
+        float sdf = length(max(d, float2(0.0, 0.0))) + min(max(d.x, d.y), 0.0) - rad;
+        if (sdf < 0.0) {
+            float m = min(r.z, r.w);
+            float bevel = max(min(16.0 * dp, m * 0.30), 1.0);
+            float strength = min(12.0 * dp, m * 0.22);
+            float edge = 1.0 - clamp(-sdf / bevel, 0.0, 1.0);
+            float2 g;
+            if (d.x > 0.0 && d.y > 0.0) {
+                g = normalize(d) * sign(q);
+            } else if (d.x > d.y) {
+                g = float2(sign(q.x), 0.0);
+            } else {
+                g = float2(0.0, sign(q.y));
+            }
+            float e2 = edge * edge;
+            float2 base = c + q / 1.35;
+            float2 off = -g * (strength * e2);
+            float disp = 0.28;
+            float o = 2.0 * dp;
+            float2 s1 = base + off;
+            float2 s0 = base + off * (1.0 + disp);
+            float2 s2 = base + off * (1.0 - disp);
+            half4 a1 = (sampleAt(s1) + sampleAt(s1 + float2(o, 0.0)) + sampleAt(s1 - float2(o, 0.0))
+                      + sampleAt(s1 + float2(0.0, o)) + sampleAt(s1 - float2(0.0, o))) * 0.2;
+            half4 a0 = (sampleAt(s0) + a1) * 0.5;
+            half4 a2 = (sampleAt(s2) + a1) * 0.5;
+            half3 col = half3(a0.r, a1.g, a2.b);
+            float2 L = normalize(float2(-0.5, -0.85));
+            float lit = max(dot(g, L), 0.0);
+            float lit2 = max(dot(g, -L), 0.0);
+            float rim = pow(edge, 5.0);
+            col += half3(0.55 * rim * lit + 0.20 * rim * lit2);
+            float al = inf.y;
+            return half4(col * al, al);
+        }
+    }
+    return half4(0.0, 0.0, 0.0, 0.0);
+}
+"""
+
+    fun newShader(): Any = android.graphics.RuntimeShader(SRC)
+
+    fun effect(shader: Any, n: Int, rects: FloatArray, info: FloatArray, w: Float, h: Float, dp: Float): androidx.compose.ui.graphics.RenderEffect {
+        val sh = shader as android.graphics.RuntimeShader
+        sh.setFloatUniform("screen", w, h)
+        sh.setFloatUniform("count", n.toFloat())
+        sh.setFloatUniform("dp", dp)
+        sh.setFloatUniform("rects", rects)
+        sh.setFloatUniform("info", info)
+        return android.graphics.RenderEffect.createRuntimeShaderEffect(sh, "content").asComposeRenderEffect()
+    }
+}
+
+/** Tek tam ekran mercek katmanı: arka plan + liste kaydını bir kez çizer, shader kayıtlı tüm cam yüzeylerin içini işler. */
+@Composable
+fun LensOverlay(bd: Backdrops) {
+    if (!HEADER_LENS || Build.VERSION.SDK_INT < 33 || !LensPref.active) return
+    val shader = remember { try { LensMulti.newShader() } catch (_: Throwable) { null } }
+    if (shader == null) return
+    DisposableEffect(Unit) {
+        bd.lens.overlayOn = true
+        onDispose { bd.lens.overlayOn = false }
+    }
+    val org = remember { FloatArray(2) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { co -> val p = co.positionInRoot(); org[0] = p.x; org[1] = p.y }
+            .graphicsLayer {
+                bd.lens.version.value // yüzeyler değişince
+                bd.content.tickState.value // liste değişince
+                val rects = FloatArray(64)
+                val info = FloatArray(64)
+                var n = 0
+                for (it in bd.lens.items.values) {
+                    if (n >= 16) break
+                    val co = it.coords ?: continue
+                    if (!co.isAttached) continue
+                    val a = it.alpha().coerceIn(0f, 1f)
+                    val w = co.size.width.toFloat()
+                    val h = co.size.height.toFloat()
+                    if (a < 0.01f || w <= 0f || h <= 0f) continue
+                    val p = co.positionInRoot()
+                    val half = minOf(w, h) / 2f
+                    val r = ((it.shape as? androidx.compose.foundation.shape.CornerBasedShape)
+                        ?.topStart?.toPx(androidx.compose.ui.geometry.Size(w, h), this) ?: half).coerceIn(0f, half)
+                    rects[n * 4] = p.x - org[0]
+                    rects[n * 4 + 1] = p.y - org[1]
+                    rects[n * 4 + 2] = w
+                    rects[n * 4 + 3] = h
+                    info[n * 4] = r
+                    info[n * 4 + 1] = a
+                    n++
+                }
+                renderEffect = LensMulti.effect(shader, n, rects, info, size.width, size.height, density)
+            }
+            .drawBehind {
+                bd.content.tickState.value
+                drawIntoCanvas { cv ->
+                    val nc = cv.nativeCanvas
+                    for (b in listOf(bd.bg, bd.content)) {
+                        val n2 = b.node2
+                        if (b.ready && n2 != null && Build.VERSION.SDK_INT >= 29) {
+                            nc.save()
+                            nc.translate(b.ox - org[0], b.oy - org[1])
+                            BackdropRn.draw(nc, n2)
+                            nc.restore()
+                        }
+                    }
+                }
+            }
+    )
 }
 
 /** Tüm ekranların ortak zemini: tema arka planı + yan güvenli alanlar (yatay modda çentik/gezinme çubuğu). */

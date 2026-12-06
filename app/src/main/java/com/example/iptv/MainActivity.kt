@@ -1493,6 +1493,7 @@ fun ContentScreen(
                         }
                     }
                 }
+                if (lensBd != null) LensOverlay(lensBd)
                 if (showAlpha) {
                     AlphaScroller(
                         present = letterIdx.keys,
@@ -1543,6 +1544,7 @@ fun ContentScreen(
         val showHeader by remember { derivedStateOf { pState.value < 0.99f } }
         val showMini by remember { derivedStateOf { pState.value > 0.01f } }
         if (showHeader) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalLensAlpha provides { 1f - pState.value }) {
         Box(
             Modifier
                 .align(Alignment.TopCenter)
@@ -1647,6 +1649,7 @@ fun ContentScreen(
         }
         }
         }
+        }
 
         // Tüm kategoriler: aşağı açılan cam panel
         AnimatedVisibility(
@@ -1709,6 +1712,7 @@ fun ContentScreen(
             else -> type.title
         }
         if (showMini && !landscape) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLensAlpha provides { pState.value }) {
             MiniBar(
                 vm = vm,
                 label = miniLabel,
@@ -1724,6 +1728,7 @@ fun ContentScreen(
                         translationY = -(1f - p) * size.height * 0.8f
                     }
             )
+            }
         }
     }
 }
