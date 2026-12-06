@@ -1,11 +1,12 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.example.iptv"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.iptv"
@@ -13,7 +14,7 @@ android {
         targetSdk = 34
         // Her derlemede artan sürüm kodu: güncelleme olarak üstüne yüklenebilsin
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.0.9"   // her teslimde elle artırılır (1.0.4 -> 1.0.5 ...)
+        versionName = "1.0.9-beta1"   // her teslimde elle artırılır (1.0.4 -> 1.0.5 ...)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
@@ -52,15 +53,19 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
 dependencies {
-    val bom = platform("androidx.compose:compose-bom:2024.06.00")
+    val bom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(bom)
+    implementation("androidx.compose.foundation:foundation:1.10.3")
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.0")
@@ -70,6 +75,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.3.1")
     implementation("androidx.media3:media3-session:1.3.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Cam / mercek efekti (Kyant0, Apache-2.0): GraphicsLayer tabanlı arka plan yakalama
+    implementation("io.github.kyant0:backdrop:1.0.6")
     // Dahili oynatıcı: libVLC (LGPL 2.1)
     implementation("org.videolan.android:libvlc-all:3.6.0")
 }

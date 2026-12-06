@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import com.kyant.backdrop.backdrops.layerBackdrop
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -527,7 +528,6 @@ fun MainScreen(vm: MainViewModel) {
     var topTick by remember { mutableStateOf(0) }
     var miniV by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { PlayerSession.recentSink = { t, id -> vm.addRecent(t, id) } }
-    LaunchedEffect(Unit) { kotlinx.coroutines.delay(1500); LensPref.warm = true }
 
     // Aşağı kaydırırken üst/alt menüler solar; kaydırma durunca ya da yukarı kaydırınca hemen geri gelir
     var chromeVisible by remember { mutableStateOf(true) }
@@ -877,10 +877,12 @@ fun AccountButton(vm: MainViewModel, size: Dp = 44.dp, width: Dp = size, plain: 
                         Text(L.t("Geri bildirim gönder", "Send Feedback"))
                     }
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { LensPref.set(aboutCtx, !LensPref.enabled) }) {
-                        Text(L.t("Cam mercek efekti: ", "Glass lens effect: ") + (if (LensPref.enabled) L.t("Açık", "On") else L.t("Kapalı", "Off")))
+                    if (BACKDROP_LENS) {
+                        OutlinedButton(onClick = { LensPref.set(aboutCtx, !LensPref.enabled) }) {
+                            Text(L.t("Cam mercek efekti: ", "Glass lens effect: ") + (if (LensPref.enabled) L.t("Açık", "On") else L.t("Kapalı", "Off")))
+                        }
+                        Spacer(Modifier.height(8.dp))
                     }
-                    Spacer(Modifier.height(8.dp))
                     var storageOpen by remember { mutableStateOf(false) }
                     OutlinedButton(onClick = { storageOpen = true }) {
                         Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
@@ -1394,8 +1396,8 @@ fun ContentScreen(
             gridState.animateScrollToItem(0)
         }
     }
-    val lensBd = LocalBackdrops.current
-    val listRec: Modifier = if (lensBd != null) Modifier.recordBackdrop(lensBd.content) else Modifier
+    val appBd = LocalAppBackdrop.current
+    val listRec: Modifier = if (appBd != null) Modifier.layerBackdrop(appBd) else Modifier
     Box(
         Modifier.fillMaxSize()
             .pointerInput(Unit) {
@@ -1493,7 +1495,6 @@ fun ContentScreen(
                         }
                     }
                 }
-                if (lensBd != null) LensOverlay(lensBd)
                 if (showAlpha) {
                     AlphaScroller(
                         present = letterIdx.keys,

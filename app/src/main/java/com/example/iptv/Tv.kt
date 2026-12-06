@@ -3,12 +3,16 @@ package com.example.iptv
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
-import androidx.compose.foundation.Indication
-import androidx.compose.foundation.IndicationInstance
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.invalidateDraw
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -32,24 +36,40 @@ object Tv {
 }
 
 /** Kumanda odağı: tüm tıklanabilir öğelerde tema renginde belirgin çerçeve (basılınca hafif parlama). */
-object FocusRingIndication : Indication {
-    @Composable
-    override fun rememberUpdatedInstance(interactionSource: InteractionSource): IndicationInstance {
-        val focused by interactionSource.collectIsFocusedAsState()
-        val pressed by interactionSource.collectIsPressedAsState()
-        val color = MaterialTheme.colorScheme.primary
-        return remember(focused, pressed, color) {
-            object : IndicationInstance {
-                override fun ContentDrawScope.drawIndication() {
-                    drawContent()
-                    val r = minOf(size.minDimension / 2f, 22.dp.toPx())
-                    if (pressed) drawRoundRect(Color.White.copy(alpha = 0.14f), cornerRadius = CornerRadius(r, r))
-                    if (focused) {
-                        drawRoundRect(color.copy(alpha = 0.14f), cornerRadius = CornerRadius(r, r))
-                        drawRoundRect(color, style = Stroke(3.dp.toPx()), cornerRadius = CornerRadius(r, r))
-                    }
+class FocusRingIndication(private val color: Color) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = FocusRingNode(interactionSource, color)
+    override fun equals(other: Any?) = other is FocusRingIndication && other.color == color
+    override fun hashCode() = color.hashCode()
+}
+
+private class FocusRingNode(
+    private val source: InteractionSource,
+    private val color: Color
+) : Modifier.Node(), DrawModifierNode {
+    private var focused = false
+    private var pressed = false
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            source.interactions.collect {
+                when (it) {
+                    is FocusInteraction.Focus -> focused = true
+                    is FocusInteraction.Unfocus -> focused = false
+                    is PressInteraction.Press -> pressed = true
+                    is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
                 }
+                invalidateDraw()
             }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val r = minOf(size.minDimension / 2f, 22.dp.toPx())
+        if (pressed) drawRoundRect(Color.White.copy(alpha = 0.14f), cornerRadius = CornerRadius(r, r))
+        if (focused) {
+            drawRoundRect(color.copy(alpha = 0.14f), cornerRadius = CornerRadius(r, r))
+            drawRoundRect(color, style = Stroke(3.dp.toPx()), cornerRadius = CornerRadius(r, r))
         }
     }
 }
@@ -57,5 +77,7 @@ object FocusRingIndication : Indication {
 /** TV'de odak çerçevesini açar; telefonda olduğu gibi bırakır (MaterialTheme'in içinde kullanılmalı). */
 @Composable
 fun TvIndication(content: @Composable () -> Unit) {
-    if (Tv.isTv) CompositionLocalProvider(LocalIndication provides FocusRingIndication, content = content) else content()
+    val color = MaterialTheme.colorScheme.primary
+    val ring = remember(color) { FocusRingIndication(color) }
+    if (Tv.isTv) CompositionLocalProvider(LocalIndication provides ring, content = content) else content()
 }
