@@ -34,6 +34,14 @@ class JellyfinApi(server: String, private val user: String, private val pass: St
         return sb.toString()
     }
 
+    /** Sunucu hatasını, sunucunun verdiği kısa gerekçeyle (varsa) birlikte bildirir: 403'ün nedeni görünsün. */
+    private fun httpFail(r: okhttp3.Response): Nothing {
+        val raw = runCatching { r.body?.string() }.getOrNull().orEmpty()
+        val why = raw.replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(160)
+        val base = L.t("Sunucu hatası: HTTP {0}", "Server error: HTTP {0}", r.code)
+        error(if (why.isEmpty()) base else "$base — $why")
+    }
+
     private fun doAuth() {
         val body = JSONObject().put("Username", user).put("Pw", pass).toString()
             .toRequestBody("application/json".toMediaType())
@@ -44,7 +52,7 @@ class JellyfinApi(server: String, private val user: String, private val pass: St
             .build()
         client.newCall(req).execute().use { r ->
             if (r.code == 401) error(L.t("Kullanıcı adı veya şifre hatalı", "Wrong username or password"))
-            if (!r.isSuccessful) error(L.t("Sunucu hatası: HTTP {0}", "Server error: HTTP {0}", r.code))
+            if (!r.isSuccessful) httpFail(r)
             val text = r.body?.string() ?: error(L.t("Sunucudan boş yanıt geldi", "Empty response from server"))
             val json = try {
                 JSONObject(text)
@@ -67,7 +75,7 @@ class JellyfinApi(server: String, private val user: String, private val pass: St
         val req = Request.Builder().url(base + path).header("Authorization", authHeader(token)).build()
         client.newCall(req).execute().use { r ->
             if (r.code == 401) throw UnauthorizedException()
-            if (!r.isSuccessful) error(L.t("Sunucu hatası: HTTP {0}", "Server error: HTTP {0}", r.code))
+            if (!r.isSuccessful) httpFail(r)
             return r.body?.string() ?: error(L.t("Sunucudan boş yanıt geldi", "Empty response from server"))
         }
     }
