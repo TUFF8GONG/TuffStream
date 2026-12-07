@@ -13,7 +13,12 @@ import java.util.concurrent.TimeUnit
 private fun JSONObject.str(key: String): String = if (isNull(key)) "" else optString(key, "")
 
 /** Jellyfin sunucusu: filmler ve diziler. Oynatma, doğrudan akış linkiyle harici VLC'ye gider. */
-class JellyfinApi(server: String, private val user: String, private val pass: String) : Backend {
+class JellyfinApi(
+    server: String,
+    private val user: String,
+    private val pass: String,
+    private val ctx: android.content.Context? = null
+) : Backend {
 
     override val base: String = normalizeServer(server)
     override val types: List<ContentType> = listOf(ContentType.MOVIE, ContentType.SERIES, ContentType.MUSIC)
@@ -28,8 +33,28 @@ class JellyfinApi(server: String, private val user: String, private val pass: St
 
     private class UnauthorizedException : Exception()
 
+    /** Kurulum başına benzersiz cihaz kimliği (sabit/ortak kimlik bazı sunucularda oturum sınırına takılıyordu). */
+    @Volatile private var deviceId: String = loadDeviceId()
+
+    private fun loadDeviceId(): String {
+        val p = runCatching { ctx?.applicationContext?.getSharedPreferences("jf", android.content.Context.MODE_PRIVATE) }.getOrNull()
+        val old = p?.getString("did", null)
+        if (old != null) return old
+        return newDeviceId().also { p?.edit()?.putString("did", it)?.apply() }
+    }
+
+    private fun newDeviceId() = "tuffstream-" + java.util.UUID.randomUUID().toString()
+
+    private fun rotateDeviceId() {
+        deviceId = newDeviceId()
+        runCatching { ctx?.applicationContext?.getSharedPreferences("jf", android.content.Context.MODE_PRIVATE)?.edit()?.putString("did", deviceId)?.apply() }
+    }
+
+    private fun deviceName(): String =
+        (android.os.Build.MODEL ?: "Android").replace("\"", "").take(40).ifBlank { "Android" }
+
     private fun authHeader(tok: String?): String {
-        val sb = StringBuilder("MediaBrowser Client=\"IPTVApp\", Device=\"Android\", DeviceId=\"iptvapp-android\", Version=\"1.0\"")
+        val sb = StringBuilder("MediaBrowser Client=\"TuffStream\", Device=\"${deviceName()}\", DeviceId=\"$deviceId\", Version=\"1.0.10\"")
         if (tok != null) sb.append(", Token=\"").append(tok).append('"')
         return sb.toString()
     }
@@ -43,14 +68,31 @@ class JellyfinApi(server: String, private val user: String, private val pass: St
     }
 
     private fun doAuth() {
-        val body = JSONObject().put("Username", user).put("Pw", pass).toString()
+        try { authOnce() } catch (e: ForbiddenException) {
+            // 403: sunucu bu cihaz kimliğini/oturumu reddetmiş olabilir; yeni kimlikle bir kez daha dene
+            rotateDeviceId()
+            try { authOnce() } catch (e2: ForbiddenException) { error(e2.message ?: "HTTP 403") }
+        }
+    }
+
+    private class ForbiddenException(msg: String) : Exception(msg)
+
+    private fun authOnce() {
+        val body = JSONObject().put("Username", user).put("Pw", pass).put("Password", pass).toString()
             .toRequestBody("application/json".toMediaType())
+        val h = authHeader(null)
         val req = Request.Builder()
             .url("$base/Users/AuthenticateByName")
-            .header("Authorization", authHeader(null))
+            .header("Authorization", h)
+            .header("X-Emby-Authorization", h)
+            .header("User-Agent", "TuffStream/1.0.10")
             .post(body)
             .build()
         client.newCall(req).execute().use { r ->
+            if (r.code == 403) {
+                val raw = runCatching { r.body?.string() }.getOrNull().orEmpty().replace(Regex("\\s+"), " ").trim().take(160)
+                throw ForbiddenException(L.t("Sunucu hatası: HTTP 403", "Server error: HTTP 403") + if (raw.isEmpty()) "" else " — $raw")
+            }
             if (r.code == 401) error(L.t("Kullanıcı adı veya şifre hatalı", "Wrong username or password"))
             if (!r.isSuccessful) httpFail(r)
             val text = r.body?.string() ?: error(L.t("Sunucudan boş yanıt geldi", "Empty response from server"))
@@ -72,7 +114,8 @@ class JellyfinApi(server: String, private val user: String, private val pass: St
     }
 
     private fun rawGet(path: String): String {
-        val req = Request.Builder().url(base + path).header("Authorization", authHeader(token)).build()
+        val req = Request.Builder().url(base + path).header("Authorization", authHeader(token))
+            .header("X-Emby-Authorization", authHeader(token)).header("User-Agent", "TuffStream/1.0.10").build()
         client.newCall(req).execute().use { r ->
             if (r.code == 401) throw UnauthorizedException()
             if (!r.isSuccessful) httpFail(r)

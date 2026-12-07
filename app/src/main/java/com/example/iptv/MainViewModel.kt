@@ -208,7 +208,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun createBackend(acc: Account): Backend = when (acc.type) {
         BackendType.M3U -> M3uApi(getApplication<Application>(), acc.server)
         BackendType.XTREAM -> XtreamApi(acc.server, acc.user, acc.pass)
-        BackendType.JELLYFIN -> JellyfinApi(acc.server, acc.user, acc.pass)
+        BackendType.JELLYFIN -> JellyfinApi(acc.server, acc.user, acc.pass, getApplication<Application>())
     }
 
     private fun isTlsProblem(e: Throwable): Boolean {
