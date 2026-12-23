@@ -71,7 +71,17 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.os.SystemClock
+import androidx.compose.material.icons.filled.Hd
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -98,6 +108,7 @@ object PlayerSession {
     var live: Boolean = true
     var categories: List<Pair<String, String>> = emptyList()
     var recentSink: ((ContentType, String) -> Unit)? = null
+    var jelly: JellyfinApi? = null
 }
 
 fun startPlayer(context: Context, items: List<PlayItem>, index: Int, live: Boolean, cats: List<Pair<String, String>>) {
@@ -124,6 +135,7 @@ fun launchPlayback(
     if (vm.playerPref == "external") {
         if (it.local) playLocalInVlc(context, it.url, it.title) else playInVlc(context, it.url, it.title)
     } else {
+        PlayerSession.jelly = vm.api as? JellyfinApi
         startPlayer(context, items, index, live, cats)
     }
 }
@@ -157,6 +169,32 @@ class PlayerActivity : ComponentActivity() {
     var audioSel by mutableStateOf(-2)
     var spuSel by mutableStateOf(-1)
     var spuDelayMs by mutableStateOf(0L)   // + = altyazı geç gelir, − = erken gelir
+
+    // ---- Kalite (yalnız Jellyfin film/bölüm) ----
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var abrJob: Job? = null
+    private var jfId: String? = null
+    var jfMedia by mutableStateOf<JfMedia?>(null)
+    var qLadder by mutableStateOf<List<Rung>>(emptyList())
+    var qCur by mutableStateOf(0)             // şu an oynayan basamak
+    var qAuto by mutableStateOf(true)
+    var qRemember by mutableStateOf(false)
+    private var qSel = "auto"                  // "auto" | "orig" | bit hızı
+    private var qGen = 0                       // yeni öğe açılınca eski işleri geçersiz kılar
+    private var jfAudioIdx: Int? = null
+    var jfSubIdx by mutableStateOf(-1)
+    private var needSubApply = false
+    private var qResumeSeek = 0L
+    // Auto denetleyicisi durumu
+    private val stalls = ArrayDeque<Long>()
+    private var stallStart = 0L
+    private var qIgnoreUntil = 0L
+    private var qSwitchAt = 0L
+    private var qUpAt = 0L
+    private var qNextProbe = 0L
+    private var qUpBackoff = 60_000L
+    val qAvailable: Boolean get() = jfId != null && qLadder.size > 1
+    val transcoding: Boolean get() = jfId != null && qLadder.getOrNull(qCur)?.original == false
     var panelOpen by mutableStateOf(false)
     var controlsVisible by mutableStateOf(true)
     var interaction by mutableStateOf(0L)
@@ -187,12 +225,26 @@ class PlayerActivity : ComponentActivity() {
         mp = player
         player.setEventListener { e ->
             when (e.type) {
-                MediaPlayer.Event.Buffering -> buffering = e.buffering < 100f
-                MediaPlayer.Event.Playing -> {
+                MediaPlayer.Event.Buffering -> {
+                    buffering = e.buffering < 100f
+                    // Takılma kaydı (Auto için): açılış/sarma sonrası kısa süre yok sayılır
+                    val now = SystemClock.elapsedRealtime()
+                    if (e.buffering < 100f) {
+                        if (stallStart == 0L && now > qIgnoreUntil && timeMs > 0L) stallStart = now
+                    } else if (stallStart != 0L) {
+                        stalls.addLast(stallStart); stallStart = 0L
+                    }
+                }                MediaPlayer.Event.Playing -> {
                     buffering = false
                     playing = true
                     error = null
                     refreshTracks()
+                    if (transcoding) {
+                        audioSel = jfAudioIdx ?: jfMedia?.audios?.firstOrNull()?.index ?: -2
+                        spuSel = jfSubIdx
+                        if (needSubApply) { needSubApply = false; applyJfSub() }
+                    }
+                    if (spuDelayMs != 0L) player.setSpuDelay(spuDelayMs * 1000L)
                     if (resumeTime >= 0L || resumeSpu != -2 || resumeAudio != -2) {
                         if (resumeAudio != -2) { player.audioTrack = resumeAudio; audioSel = resumeAudio }
                         if (resumeSpu != -2) { player.spuTrack = resumeSpu; spuSel = resumeSpu }
@@ -204,7 +256,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 MediaPlayer.Event.Paused -> playing = false
                 MediaPlayer.Event.Stopped -> playing = false
-                MediaPlayer.Event.EncounteredError -> {
+                MediaPlayer.Event.EncounteredError -> if (transcoding) transcodeFailed() else {
                     buffering = false
                     playing = false
                     error = L.t("Oynatma hatası", "Playback error")
@@ -219,6 +271,8 @@ class PlayerActivity : ComponentActivity() {
                 MediaPlayer.Event.LengthChanged -> lengthMs = e.lengthChanged
             }
         }
+        qSel = loadSel()
+        qRemember = prefs().getBoolean("q_rem", false)
         index = PlayerSession.startIndex.coerceIn(0, items.lastIndex)
 
         setContent {
@@ -260,7 +314,7 @@ class PlayerActivity : ComponentActivity() {
 
     fun playIndex(i: Int) {
         val player = mp ?: return
-        val vlc = libVLC ?: return
+        if (libVLC == null) return
         if (i !in items.indices) return
         index = i
         val it = items[i]
@@ -270,7 +324,27 @@ class PlayerActivity : ComponentActivity() {
         lengthMs = 0L
         audioTracks = emptyList(); spuTracks = emptyList()
         spuDelayMs = 0L   // her yeni içerik 0'dan başlar (yeni giriş akışı da gecikmesiz açılır)
-        val uri = if (it.local) Uri.fromFile(File(it.url)) else Uri.parse(it.url)
+        qGen++
+        abrJob?.cancel()
+        jfId = null; jfMedia = null; qLadder = emptyList(); qCur = 0
+        jfAudioIdx = null; jfSubIdx = -1; needSubApply = false
+        stalls.clear(); stallStart = 0L
+        PlayerSession.recentSink?.invoke(it.type, it.itemId)
+        banner = it.title
+        val j = PlayerSession.jelly
+        val id = if (j != null && !it.local && !live) j.videoIdOf(it.url) else null
+        if (j != null && id != null) {
+            jfId = id
+            qStart(j, id, it, qGen)
+        } else {
+            openMedia(if (it.local) Uri.fromFile(File(it.url)) else Uri.parse(it.url))
+        }
+    }
+
+    /** Adresi açar ve oynatmayı başlatır (tüm kaynaklar için ortak). */
+    private fun openMedia(uri: Uri) {
+        val player = mp ?: return
+        val vlc = libVLC ?: return
         val media = Media(vlc, uri)
         media.setHWDecoderEnabled(true, false)
         media.addOption(":network-caching=1500")
@@ -279,8 +353,159 @@ class PlayerActivity : ComponentActivity() {
         media.release()
         player.play()
         if (speeds[speedIdx] != 1f) player.rate = speeds[speedIdx]
-        PlayerSession.recentSink?.invoke(it.type, it.itemId)
-        banner = it.title
+    }
+
+    // ================= Kalite / Auto =================
+
+    private fun prefs() = getSharedPreferences("iptv", Context.MODE_PRIVATE)
+
+    private fun loadSel(): String =
+        if (prefs().getBoolean("q_rem", false)) prefs().getString("q_sel", "auto") ?: "auto" else "auto"
+
+    /** Öğe açılırken: bilgi + (Auto ise) hız ölçümü, sonra uygun basamakla başla. */
+    private fun qStart(j: JellyfinApi, id: String, item: PlayItem, gen: Int) {
+        scope.launch {
+            val info = withContext(Dispatchers.IO) { j.mediaInfo(id) }
+            if (gen != qGen) return@launch
+            jfMedia = info
+            // Sunucu bu kullanıcıya dönüştürmeyi kapatmışsa yalnız Orijinal kalır (HD düğmesi de gizlenir)
+            val allow = withContext(Dispatchers.IO) { j.canTranscode() }
+            if (gen != qGen) return@launch
+            val ladder = if (allow) Quality.ladder(info) else Quality.ladder(info).take(1)
+            qLadder = ladder
+            qAuto = qSel == "auto"
+            val idx = when {
+                qSel == "orig" -> 0
+                ladder.size < 2 -> 0
+                qSel == "auto" -> {
+                    val bps = withContext(Dispatchers.IO) { j.probeBps(item.url, 2500) }
+                    if (bps <= 0L) 0 else Quality.pick(ladder, bps)
+                }
+                else -> Quality.nearest(ladder, qSel.toLongOrNull() ?: 0L)
+            }
+            if (gen != qGen) return@launch
+            qUpBackoff = 60_000L
+            qNextProbe = SystemClock.elapsedRealtime() + qUpBackoff
+            val seek = qResumeSeek
+            qResumeSeek = 0L
+            startRung(idx, seek)
+        }
+    }
+
+    /** Verilen basamakla (gerekirse sunucuda çevrilerek) akışı açar; seekMs>0 ise o ana sarar. */
+    private fun startRung(idx: Int, seekMs: Long) {
+        val j = PlayerSession.jelly ?: return
+        val id = jfId ?: return
+        val r = qLadder.getOrNull(idx) ?: return
+        val it = items.getOrNull(index) ?: return
+        val url = if (r.original) it.url else j.transcodeUrl(id, r.bitrate, r.height, jfAudioIdx)
+        val now = SystemClock.elapsedRealtime()
+        qCur = idx
+        qSwitchAt = now
+        qIgnoreUntil = now + 8000L
+        stalls.clear(); stallStart = 0L
+        buffering = true
+        resumeTime = if (seekMs > 0L) seekMs else -1L
+        resumePlay = true
+        resumeSpu = -2; resumeAudio = -2; resumeDelay = 0L
+        needSubApply = r.original.not() && jfSubIdx >= 0
+        openMedia(Uri.parse(url))
+        startAbr()
+    }
+
+    private fun startAbr() {
+        abrJob?.cancel()
+        if (!qAuto || qLadder.size < 2) return
+        val gen = qGen
+        abrJob = scope.launch {
+            while (isActive) {
+                delay(5000)
+                abrTick(gen)
+            }
+        }
+    }
+
+    /** Auto: takılma olursa bir basamak aşağı; sorunsuzsa dakikada bir bir üst basamağı dener. */
+    private fun abrTick(gen: Int) {
+        if (gen != qGen || !qAuto || qLadder.size < 2) return
+        val p = mp ?: return
+        val now = SystemClock.elapsedRealtime()
+        while (stalls.isNotEmpty() && now - stalls.first() > 45_000L) stalls.removeFirst()
+        val stalledNow = stallStart != 0L && now - stallStart > 4_000L
+        if (!p.isPlaying && stallStart == 0L) return
+        if (now > qIgnoreUntil && (stalls.size >= 2 || stalledNow) && qCur < qLadder.lastIndex) {
+            // Yukarı denemeden hemen sonra takıldıysa deneme başarısız: bir sonraki denemeyi geciktir
+            if (now - qUpAt < 90_000L) qUpBackoff = minOf(qUpBackoff * 2, 600_000L)
+            qNextProbe = now + qUpBackoff
+            startRung(qCur + 1, p.time)
+            return
+        }
+        if (qUpBackoff > 60_000L && qUpAt != 0L && now - qUpAt > 120_000L) qUpBackoff = 60_000L
+        val remaining = lengthMs - p.time
+        if (qCur > 0 && now >= qNextProbe && stalls.isEmpty() && stallStart == 0L &&
+            now - qSwitchAt > 45_000L && remaining > 120_000L
+        ) {
+            qNextProbe = now + qUpBackoff
+            val j = PlayerSession.jelly ?: return
+            val url = items.getOrNull(index)?.url ?: return
+            scope.launch {
+                val bps = withContext(Dispatchers.IO) { j.probeBps(url, 4000) }
+                if (gen != qGen || !qAuto || bps <= 0L) return@launch
+                val target = Quality.pick(qLadder, bps)
+                if (target < qCur) {
+                    qUpAt = SystemClock.elapsedRealtime()
+                    startRung(qCur - 1, mp?.time ?: 0L)   // tek seferde yalnız bir basamak
+                }
+            }
+        }
+    }
+
+    /** Çevrilen akış açılamadı (sunucu çeviremiyor): bu içerikte çevirmeyi bırak, Orijinal'e dön. */
+    private fun transcodeFailed() {
+        val t = timeMs
+        abrJob?.cancel()
+        qLadder = qLadder.take(1)
+        qAuto = false
+        qCur = 0
+        jfAudioIdx = null; jfSubIdx = -1
+        banner = L.t("Sunucu çeviremedi, orijinal kaliteye dönüldü", "Server couldn't transcode, switched to original")
+        startRung(0, t)
+    }
+
+    fun chooseQuality(sel: String) {
+        qSel = sel
+        qAuto = sel == "auto"
+        if (qRemember) prefs().edit().putString("q_sel", sel).apply()
+        val t = mp?.time ?: 0L
+        val target = when (sel) {
+            "auto" -> qCur
+            "orig" -> 0
+            else -> Quality.nearest(qLadder, sel.toLongOrNull() ?: 0L)
+        }
+        qUpBackoff = 60_000L
+        qNextProbe = SystemClock.elapsedRealtime() + qUpBackoff
+        if (target != qCur) startRung(target, t) else startAbr()
+    }
+
+    fun setRemember(on: Boolean) {
+        qRemember = on
+        prefs().edit().putBoolean("q_rem", on).apply()
+        if (on) prefs().edit().putString("q_sel", qSel).apply()
+    }
+
+    // Çevrilmiş (transcode) akışta ses/altyazı: sunucudaki listeden seçilir
+    fun audioItems(): List<Pair<Int, String>> =
+        if (transcoding) jfMedia?.audios?.map { it.index to it.label }.orEmpty() else audioTracks
+
+    fun subItems(): List<Pair<Int, String>> =
+        if (transcoding) listOf(-1 to "") + jfMedia?.subs?.filter { it.text }?.map { it.index to it.label }.orEmpty() else spuTracks
+
+    private fun applyJfSub() {
+        val p = mp ?: return
+        val j = PlayerSession.jelly ?: return
+        val id = jfId ?: return
+        if (jfSubIdx < 0) { p.spuTrack = -1; return }
+        p.addSlave(0 /* Slave.Type.Subtitle */, Uri.parse(j.subtitleUrl(id, jfSubIdx)), true)
     }
 
     fun next() = if (index < items.lastIndex) playIndex(index + 1) else if (live && items.size > 1) playIndex(0) else Unit
@@ -295,12 +520,13 @@ class PlayerActivity : ComponentActivity() {
         val p = mp ?: return
         if (live || lengthMs <= 0) return
         p.time = (p.time + ms).coerceIn(0L, lengthMs)
+        qIgnoreUntil = SystemClock.elapsedRealtime() + 6000L
         hud = (if (ms > 0) "+" else "") + (ms / 1000) + "s"
     }
 
     fun seekTo(fraction: Float) {
         val p = mp ?: return
-        if (lengthMs > 0) p.time = (lengthMs * fraction).toLong()
+        if (lengthMs > 0) { p.time = (lengthMs * fraction).toLong(); qIgnoreUntil = SystemClock.elapsedRealtime() + 6000L }
     }
 
     private fun refreshTracks() {
@@ -311,8 +537,18 @@ class PlayerActivity : ComponentActivity() {
         spuSel = p.spuTrack
     }
 
-    fun chooseAudio(id: Int) { mp?.audioTrack = id; audioSel = id }
-    fun chooseSpu(id: Int) { mp?.spuTrack = id; spuSel = id }
+    fun chooseAudio(id: Int) {
+        if (transcoding) {
+            jfAudioIdx = id; audioSel = id
+            startRung(qCur, mp?.time ?: 0L)
+        } else { mp?.audioTrack = id; audioSel = id }
+    }
+    fun chooseSpu(id: Int) {
+        if (transcoding) {
+            jfSubIdx = id; spuSel = id
+            applyJfSub()
+        } else { mp?.spuTrack = id; spuSel = id }
+    }
 
     /** Altyazı senkronu: LibVLC mikrosaniye ister. + değer altyazıyı geciktirir, − öne alır. */
     fun adjustSpuDelay(deltaMs: Long) {
@@ -459,12 +695,16 @@ class PlayerActivity : ComponentActivity() {
         detached = false
         try { p.attachViews(layout, null, false, false) } catch (_: Exception) { }
         val t = resumeTime; val sp = resumeSpu; val au = resumeAudio; val dl = resumeDelay; val pl = resumePlay
+        val ja = jfAudioIdx; val js = jfSubIdx
         playIndex(index)   // playIndex sayacı sıfırlar; saklanan durumu yeniden yaz
         resumeTime = t; resumeSpu = sp; resumeAudio = au; resumeDelay = dl; resumePlay = pl
+        jfAudioIdx = ja; jfSubIdx = js; spuDelayMs = dl
+        if (t > 0L) qResumeSeek = t
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        scope.cancel()
         try {
             mp?.setEventListener(null)
             mp?.stop()
@@ -644,11 +884,15 @@ fun PlayerScreen(a: PlayerActivity) {
                         Text(cur?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (live) Text("● " + L.t("CANLI", "LIVE"), color = Color(0xFFFF4D5E), style = MaterialTheme.typography.labelSmall)
                     }
-                    if (a.audioTracks.size > 1) {
+                    if (a.qAvailable) {
+                        RoundBtn(Icons.Filled.Hd, L.t("Kalite", "Quality")) { sheet = "quality"; a.interaction++ }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    if (a.audioItems().size > 1) {
                         RoundBtn(Icons.Filled.Audiotrack, L.t("Ses dili", "Audio track")) { sheet = "audio"; a.interaction++ }
                         Spacer(Modifier.width(8.dp))
                     }
-                    if (a.spuTracks.size > 1) {
+                    if (a.subItems().size > 1) {
                         RoundBtn(Icons.Filled.Subtitles, L.t("Altyazı", "Subtitles")) { sheet = "spu"; a.interaction++ }
                         Spacer(Modifier.width(8.dp))
                     }
@@ -723,8 +967,8 @@ fun PlayerScreen(a: PlayerActivity) {
         }
 
         // Ses / altyazı seçimi
-        sheet?.takeIf { it != "sync" }?.let { kind ->
-            val list = if (kind == "audio") a.audioTracks else a.spuTracks
+        sheet?.takeIf { it == "audio" || it == "spu" }?.let { kind ->
+            val list = if (kind == "audio") a.audioItems() else a.subItems()
             val selected = if (kind == "audio") a.audioSel else a.spuSel
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable { sheet = null },
@@ -770,6 +1014,52 @@ fun PlayerScreen(a: PlayerActivity) {
             }
         }
 
+        // Kalite seçimi (Jellyfin): Auto / Orijinal / sabit basamaklar + Hatırla
+        if (sheet == "quality") {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable { sheet = null },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    Modifier.widthIn(max = 360.dp).fillMaxWidth().padding(24.dp)
+                        .glass(RoundedCornerShape(28.dp), purple = true).padding(16.dp)
+                ) {
+                    Text(
+                        L.t("Kalite", "Quality"), color = Color.White, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 240.dp)) {
+                        item {
+                            QualityRow(
+                                "Auto" + (if (a.qAuto) " · " + (a.qLadder.getOrNull(a.qCur)?.label ?: "") else ""),
+                                a.qAuto
+                            ) { a.chooseQuality("auto"); sheet = null }
+                        }
+                        itemsIndexed(a.qLadder) { i, r ->
+                            QualityRow(r.label, !a.qAuto && a.qCur == i) {
+                                a.chooseQuality(if (r.original) "orig" else r.bitrate.toString()); sheet = null
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp))
+                            .clickable { a.setRemember(!a.qRemember) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(L.t("Hatırla", "Remember"), color = Color.White)
+                            Text(
+                                L.t("Sonraki filmlerde de bu seçim kullanılır", "Use this choice for other videos too"),
+                                color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        androidx.compose.material3.Switch(checked = a.qRemember, onCheckedChange = { a.setRemember(it) })
+                    }
+                }
+            }
+        }
+
         // Altyazı senkronu: videoyu karartmayan alt çubuk; ayar yapılırken sonuç görülür
         if (sheet == "sync") {
             Box(Modifier.fillMaxSize().clickable { sheet = null }) {
@@ -805,6 +1095,18 @@ fun PlayerScreen(a: PlayerActivity) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QualityRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
     }
 }
 

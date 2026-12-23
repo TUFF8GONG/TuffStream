@@ -54,7 +54,7 @@ class JellyfinApi(
         (android.os.Build.MODEL ?: "Android").replace("\"", "").take(40).ifBlank { "Android" }
 
     private fun authHeader(tok: String?): String {
-        val sb = StringBuilder("MediaBrowser Client=\"TuffStream\", Device=\"${deviceName()}\", DeviceId=\"$deviceId\", Version=\"1.0.14\"")
+        val sb = StringBuilder("MediaBrowser Client=\"TuffStream\", Device=\"${deviceName()}\", DeviceId=\"$deviceId\", Version=\"1.0.16\"")
         if (tok != null) sb.append(", Token=\"").append(tok).append('"')
         return sb.toString()
     }
@@ -85,7 +85,7 @@ class JellyfinApi(
             .url("$base/Users/AuthenticateByName")
             .header("Authorization", h)
             .header("X-Emby-Authorization", h)
-            .header("User-Agent", "TuffStream/1.0.14")
+            .header("User-Agent", "TuffStream/1.0.16")
             .post(body)
             .build()
         client.newCall(req).execute().use { r ->
@@ -115,7 +115,7 @@ class JellyfinApi(
 
     private fun rawGet(path: String): String {
         val req = Request.Builder().url(base + path).header("Authorization", authHeader(token))
-            .header("X-Emby-Authorization", authHeader(token)).header("User-Agent", "TuffStream/1.0.14").build()
+            .header("X-Emby-Authorization", authHeader(token)).header("User-Agent", "TuffStream/1.0.16").build()
         client.newCall(req).execute().use { r ->
             if (r.code == 401) throw UnauthorizedException()
             if (!r.isSuccessful) httpFail(r)
@@ -226,4 +226,106 @@ class JellyfinApi(
     override fun liveUrl(item: Item) = ""
     override fun movieUrl(item: Item) = streamUrl(item.id)
     override fun episodeUrl(ep: Episode) = streamUrl(ep.id)
+
+    // ---- Kalite seçimi / uyarlanabilir akış (oynatıcı kullanır) ----
+
+    /** Bu sunucunun doğrudan akış adresinden (…/Videos/{id}/stream…) öğe kimliğini çıkarır; değilse null. */
+    fun videoIdOf(url: String): String? {
+        if (!url.startsWith(base)) return null
+        return Regex("/Videos/([^/?]+)/stream").find(url)?.groupValues?.get(1)
+    }
+
+    /** Öğenin bit hızı, çözünürlüğü, ses ve altyazı akışları. Alınamazsa null. */
+    suspend fun mediaInfo(id: String): JfMedia? = try {
+        val o = JSONObject(fetch { uid -> "/Users/$uid/Items/$id" })
+        val ms = o.optJSONArray("MediaSources")?.optJSONObject(0)
+        val streams = ms?.optJSONArray("MediaStreams") ?: JSONArray()
+        var height = 0
+        var sumBr = 0L
+        val audios = ArrayList<JfStream>()
+        val subs = ArrayList<JfStream>()
+        for (i in 0 until streams.length()) {
+            val st = streams.getJSONObject(i)
+            when (st.str("Type")) {
+                "Video" -> { height = maxOf(height, st.optInt("Height", 0)); sumBr += st.optLong("BitRate", 0L) }
+                "Audio" -> {
+                    sumBr += st.optLong("BitRate", 0L)
+                    audios += JfStream(st.optInt("Index"), st.str("DisplayTitle").ifEmpty { st.str("Language").ifEmpty { "Audio" } }, true)
+                }
+                "Subtitle" -> subs += JfStream(
+                    st.optInt("Index"),
+                    st.str("DisplayTitle").ifEmpty { st.str("Language").ifEmpty { "Subtitle" } },
+                    st.optBoolean("IsTextSubtitleStream", false)
+                )
+            }
+        }
+        val br = (ms?.optLong("Bitrate", 0L) ?: 0L).takeIf { it > 0 } ?: sumBr
+        JfMedia(br, height, audios, subs)
+    } catch (e: Exception) {
+        null
+    }
+
+    @Volatile private var transcodeAllowed: Boolean? = null
+
+    /** Kullanıcının sunucu ilkesi (Policy) video dönüştürmeye izin veriyor mu? Okunamazsa izinli sayılır. */
+    suspend fun canTranscode(): Boolean {
+        transcodeAllowed?.let { return it }
+        val ok = try {
+            val o = JSONObject(fetch { uid -> "/Users/$uid" })
+            o.optJSONObject("Policy")?.optBoolean("EnableVideoPlaybackTranscoding", true) ?: true
+        } catch (e: Exception) {
+            return true   // belirsizse önbelleğe yazma, bir sonraki seferde tekrar dene
+        }
+        transcodeAllowed = ok
+        return ok
+    }
+
+    /** Sunucuda H.264/AAC HLS'e çevirerek verilen bit hızında akış adresi. */
+    fun transcodeUrl(id: String, videoBitrate: Long, maxHeight: Int, audioIndex: Int?): String {
+        val sb = StringBuilder("$base/Videos/$id/master.m3u8?MediaSourceId=$id&api_key=${token.orEmpty()}")
+        sb.append("&DeviceId=").append(deviceId)
+        sb.append("&PlaySessionId=").append(java.util.UUID.randomUUID().toString().replace("-", ""))
+        sb.append("&VideoCodec=h264&AudioCodec=aac&AudioBitrate=192000")
+        sb.append("&VideoBitrate=").append(videoBitrate)
+        sb.append("&MaxStreamingBitrate=").append(videoBitrate + 192000)
+        sb.append("&MaxHeight=").append(maxHeight)
+        sb.append("&MaxAudioChannels=2&TranscodingMaxAudioChannels=2")
+        sb.append("&SegmentContainer=ts&MinSegments=1&BreakOnNonKeyFrames=true")
+        if (audioIndex != null) sb.append("&AudioStreamIndex=").append(audioIndex)
+        return sb.toString()
+    }
+
+    /** Metin altyazıyı SRT olarak verir (çevrilmiş akışta oynatıcıya dışarıdan eklenir). */
+    fun subtitleUrl(id: String, index: Int) =
+        "$base/Videos/$id/$id/Subtitles/$index/0/Stream.srt?api_key=${token.orEmpty()}"
+
+    /** Dosyanın ortasından ~1.5 MB okuyup bağlantı hızını (bit/sn) ölçer. Başarısızsa 0. */
+    suspend fun probeBps(url: String, timeoutMs: Long = 4000): Long = withContext(Dispatchers.IO) {
+        val c = client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        suspend fun once(range: String): Long {
+            val req = Request.Builder().url(url).header("Range", range).header("User-Agent", "TuffStream/1.0.16").build()
+            return try {
+                c.newCall(req).execute().use { r ->
+                    if (r.code != 206 && r.code != 200) return@use 0L
+                    val src = r.body?.source() ?: return@use 0L
+                    val buf = ByteArray(64 * 1024)
+                    val t0 = System.nanoTime()
+                    var got = 0L
+                    val input = src.inputStream()
+                    while (got < 1_500_000L) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        got += n
+                    }
+                    val sec = (System.nanoTime() - t0) / 1e9
+                    if (got < 200_000L || sec <= 0.0) 0L else (got * 8 / sec).toLong()
+                }
+            } catch (e: Exception) { 0L }
+        }
+        val mid = once("bytes=20000000-21500000")
+        if (mid > 0) mid else once("bytes=0-1500000")
+    }
 }
+
+class JfStream(val index: Int, val label: String, val text: Boolean)
+class JfMedia(val bitrate: Long, val height: Int, val audios: List<JfStream>, val subs: List<JfStream>)
