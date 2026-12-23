@@ -698,7 +698,18 @@ fun PlayerScreen(a: PlayerActivity) {
                         color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
-                    LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                    if (kind == "spu") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 4.dp).clip(RoundedCornerShape(14.dp))
+                                .clickable { sheet = "sync"; a.interaction++ }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(L.t("Altyazı senkronu", "Subtitle sync"), Modifier.weight(1f), color = Color.White)
+                            Text(fmtDelay(a.spuDelayMs), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 260.dp)) {
                         itemsIndexed(list) { _, (id, name) ->
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -712,17 +723,6 @@ fun PlayerScreen(a: PlayerActivity) {
                                 )
                                 if (id == selected) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
                             }
-                        }
-                    }
-                    if (kind == "spu") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp))
-                                .clickable { sheet = "sync"; a.interaction++ }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(L.t("Altyazı senkronu", "Subtitle sync"), Modifier.weight(1f), color = Color.White)
-                            Text(fmtDelay(a.spuDelayMs), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
