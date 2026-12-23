@@ -156,6 +156,7 @@ class PlayerActivity : ComponentActivity() {
     var spuTracks by mutableStateOf<List<Pair<Int, String>>>(emptyList())
     var audioSel by mutableStateOf(-2)
     var spuSel by mutableStateOf(-1)
+    var spuDelayMs by mutableStateOf(0L)   // + = altyazı geç gelir, − = erken gelir
     var panelOpen by mutableStateOf(false)
     var controlsVisible by mutableStateOf(true)
     var interaction by mutableStateOf(0L)
@@ -249,6 +250,7 @@ class PlayerActivity : ComponentActivity() {
         timeMs = 0L
         lengthMs = 0L
         audioTracks = emptyList(); spuTracks = emptyList()
+        spuDelayMs = 0L   // her yeni içerik 0'dan başlar (yeni giriş akışı da gecikmesiz açılır)
         val uri = if (it.local) Uri.fromFile(File(it.url)) else Uri.parse(it.url)
         val media = Media(vlc, uri)
         media.setHWDecoderEnabled(true, false)
@@ -292,6 +294,14 @@ class PlayerActivity : ComponentActivity() {
 
     fun chooseAudio(id: Int) { mp?.audioTrack = id; audioSel = id }
     fun chooseSpu(id: Int) { mp?.spuTrack = id; spuSel = id }
+
+    /** Altyazı senkronu: LibVLC mikrosaniye ister. + değer altyazıyı geciktirir, − öne alır. */
+    fun adjustSpuDelay(deltaMs: Long) {
+        val v = (spuDelayMs + deltaMs).coerceIn(-120_000L, 120_000L)
+        spuDelayMs = v
+        mp?.setSpuDelay(v * 1000L)
+    }
+    fun resetSpuDelay() { spuDelayMs = 0L; mp?.setSpuDelay(0L) }
 
     fun cycleScale() {
         scaleIdx = (scaleIdx + 1) % scaleTypes.size
@@ -672,7 +682,7 @@ fun PlayerScreen(a: PlayerActivity) {
         }
 
         // Ses / altyazı seçimi
-        sheet?.let { kind ->
+        sheet?.takeIf { it != "sync" }?.let { kind ->
             val list = if (kind == "audio") a.audioTracks else a.spuTracks
             val selected = if (kind == "audio") a.audioSel else a.spuSel
             Box(
@@ -704,10 +714,76 @@ fun PlayerScreen(a: PlayerActivity) {
                             }
                         }
                     }
+                    if (kind == "spu") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp))
+                                .clickable { sheet = "sync"; a.interaction++ }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(L.t("Altyazı senkronu", "Subtitle sync"), Modifier.weight(1f), color = Color.White)
+                            Text(fmtDelay(a.spuDelayMs), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Altyazı senkronu: videoyu karartmayan alt çubuk; ayar yapılırken sonuç görülür
+        if (sheet == "sync") {
+            Box(Modifier.fillMaxSize().clickable { sheet = null }) {
+                Column(
+                    Modifier.align(Alignment.BottomCenter).widthIn(max = 460.dp).fillMaxWidth()
+                        .navigationBarsPadding().padding(horizontal = 16.dp, vertical = 24.dp)
+                        .glass(RoundedCornerShape(28.dp), purple = true)
+                        .clickable(enabled = false) { }.padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(L.t("Altyazı senkronu", "Subtitle sync"), color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(
+                        fmtDelay(a.spuDelayMs), color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                    Text(
+                        L.t("− altyazıyı öne alır (erken), + geciktirir (geç)", "− shows subtitles earlier, + shows them later"),
+                        color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SyncBtn("−1s") { a.adjustSpuDelay(-1000); a.interaction++ }
+                        SyncBtn("−0.1s") { a.adjustSpuDelay(-100); a.interaction++ }
+                        SyncBtn("+0.1s") { a.adjustSpuDelay(100); a.interaction++ }
+                        SyncBtn("+1s") { a.adjustSpuDelay(1000); a.interaction++ }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SyncBtn(L.t("Sıfırla", "Reset")) { a.resetSpuDelay(); a.interaction++ }
+                        SyncBtn(L.t("Tamam", "Done")) { sheet = null }
+                    }
                 }
             }
         }
     }
+}
+
+private fun fmtDelay(ms: Long): String {
+    val sign = if (ms > 0) "+" else if (ms < 0) "−" else ""
+    val a = Math.abs(ms)
+    return sign + (a / 1000) + "." + ((a % 1000) / 100) + "s"
+}
+
+@Composable
+private fun SyncBtn(label: String, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.height(44.dp).widthIn(min = 72.dp).clip(CircleShape)
+            .glass(CircleShape)
+            .background(primary.copy(alpha = 0.28f), CircleShape)
+            .border(0.8.dp, primary.copy(alpha = 0.7f), CircleShape)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(label, color = Color.White, fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable
