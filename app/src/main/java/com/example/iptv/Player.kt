@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -81,7 +82,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.SystemClock
-import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.Settings
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -179,6 +180,9 @@ class PlayerActivity : ComponentActivity() {
     var qCur by mutableStateOf(0)             // şu an oynayan basamak
     var qAuto by mutableStateOf(true)
     var qRemember by mutableStateOf(false)
+    var qBlocked by mutableStateOf(false)      // bu içerikte çeviri başarısız oldu
+    var qNote by mutableStateOf("")
+    private var qOpenToken = 0
     private var qSel = "auto"                  // "auto" | "orig" | bit hızı
     private var qGen = 0                       // yeni öğe açılınca eski işleri geçersiz kılar
     private var jfAudioIdx: Int? = null
@@ -193,6 +197,18 @@ class PlayerActivity : ComponentActivity() {
     private var qUpAt = 0L
     private var qNextProbe = 0L
     private var qUpBackoff = 60_000L
+    /** Düğme etiketi: Auto ve 720p altı için null (çark+Q), aksi hâlde 4K/2K/FHD/HD. */
+    val qBadge: String? get() {
+        if (qAuto) return null
+        val h = qLadder.getOrNull(qCur)?.height ?: return null
+        return when {
+            h >= 2160 -> "4K"
+            h >= 1440 -> "2K"
+            h >= 1080 -> "FHD"
+            h >= 720 -> "HD"
+            else -> null
+        }
+    }
     val qAvailable: Boolean get() = jfId != null && qLadder.size > 1
     val transcoding: Boolean get() = jfId != null && qLadder.getOrNull(qCur)?.original == false
     var panelOpen by mutableStateOf(false)
@@ -256,7 +272,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 MediaPlayer.Event.Paused -> playing = false
                 MediaPlayer.Event.Stopped -> playing = false
-                MediaPlayer.Event.EncounteredError -> if (transcoding) transcodeFailed() else {
+                MediaPlayer.Event.EncounteredError -> if (transcoding) transcodeFailed(L.t("VLC çevrilen akışı oynatamadı", "VLC couldn't play the converted stream")) else {
                     buffering = false
                     playing = false
                     error = L.t("Oynatma hatası", "Playback error")
@@ -328,6 +344,7 @@ class PlayerActivity : ComponentActivity() {
         abrJob?.cancel()
         jfId = null; jfMedia = null; qLadder = emptyList(); qCur = 0
         jfAudioIdx = null; jfSubIdx = -1; needSubApply = false
+        qBlocked = false; qNote = ""; qOpenToken++
         stalls.clear(); stallStart = 0L
         PlayerSession.recentSink?.invoke(it.type, it.itemId)
         banner = it.title
@@ -409,13 +426,26 @@ class PlayerActivity : ComponentActivity() {
         resumePlay = true
         resumeSpu = -2; resumeAudio = -2; resumeDelay = 0L
         needSubApply = r.original.not() && jfSubIdx >= 0
-        openMedia(Uri.parse(url))
-        startAbr()
+        val token = ++qOpenToken
+        if (r.original) {
+            openMedia(Uri.parse(url))
+            startAbr()
+        } else {
+            // Önce sunucu çevirebiliyor mu bak; olmuyorsa nedenini göster, Orijinal'e dön
+            val gen = qGen
+            scope.launch {
+                val why = j.checkTranscode(url)
+                if (gen != qGen || token != qOpenToken) return@launch
+                if (why != null) { transcodeFailed(why); return@launch }
+                openMedia(Uri.parse(url))
+                startAbr()
+            }
+        }
     }
 
     private fun startAbr() {
         abrJob?.cancel()
-        if (!qAuto || qLadder.size < 2) return
+        if (!qAuto || qBlocked || qLadder.size < 2) return
         val gen = qGen
         abrJob = scope.launch {
             while (isActive) {
@@ -427,7 +457,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Auto: takılma olursa bir basamak aşağı; sorunsuzsa dakikada bir bir üst basamağı dener. */
     private fun abrTick(gen: Int) {
-        if (gen != qGen || !qAuto || qLadder.size < 2) return
+        if (gen != qGen || !qAuto || qBlocked || qLadder.size < 2) return
         val p = mp ?: return
         val now = SystemClock.elapsedRealtime()
         while (stalls.isNotEmpty() && now - stalls.first() > 45_000L) stalls.removeFirst()
@@ -461,14 +491,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Çevrilen akış açılamadı (sunucu çeviremiyor): bu içerikte çevirmeyi bırak, Orijinal'e dön. */
-    private fun transcodeFailed() {
+    private fun transcodeFailed(reason: String) {
         val t = timeMs
         abrJob?.cancel()
-        qLadder = qLadder.take(1)
-        qAuto = false
+        qBlocked = true            // Auto bu içerikte çevirmeyi bırakır; kalite menüsü açık kalır
+        qNote = reason
         qCur = 0
         jfAudioIdx = null; jfSubIdx = -1
-        banner = L.t("Sunucu çeviremedi, orijinal kaliteye dönüldü", "Server couldn't transcode, switched to original")
+        banner = L.t("Çeviri başarısız, orijinale dönüldü: ", "Transcoding failed, back to original: ") + reason
         startRung(0, t)
     }
 
@@ -482,6 +512,7 @@ class PlayerActivity : ComponentActivity() {
             "orig" -> 0
             else -> Quality.nearest(qLadder, sel.toLongOrNull() ?: 0L)
         }
+        if (target > 0) { qBlocked = false; qNote = "" }   // elle seçilen çeviri yeniden denenir
         qUpBackoff = 60_000L
         qNextProbe = SystemClock.elapsedRealtime() + qUpBackoff
         if (target != qCur) startRung(target, t) else startAbr()
@@ -885,7 +916,7 @@ fun PlayerScreen(a: PlayerActivity) {
                         if (live) Text("● " + L.t("CANLI", "LIVE"), color = Color(0xFFFF4D5E), style = MaterialTheme.typography.labelSmall)
                     }
                     if (a.qAvailable) {
-                        RoundBtn(Icons.Filled.Hd, L.t("Kalite", "Quality")) { sheet = "quality"; a.interaction++ }
+                        QualityBtn(a.qBadge) { sheet = "quality"; a.interaction++ }
                         Spacer(Modifier.width(8.dp))
                     }
                     if (a.audioItems().size > 1) {
@@ -1028,6 +1059,13 @@ fun PlayerScreen(a: PlayerActivity) {
                         L.t("Kalite", "Quality"), color = Color.White, fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp)
                     )
+                    if (a.qNote.isNotEmpty()) {
+                        Text(
+                            L.t("Bu içerikte çeviri çalışmadı: ", "Transcoding failed here: ") + a.qNote,
+                            color = Color(0xFFFF8A8A), style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                     LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 240.dp)) {
                         item {
                             QualityRow(
@@ -1094,6 +1132,28 @@ fun PlayerScreen(a: PlayerActivity) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Kalite düğmesi: Auto ve 720p altında "Q" yazan çark, aksi hâlde 4K/2K/FHD/HD yazısı. */
+@Composable
+private fun QualityBtn(badge: String?, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.height(44.dp).width(64.dp)
+            .clip(CircleShape)
+            .glass(CircleShape)
+            .background(primary.copy(alpha = 0.28f), CircleShape)
+            .border(0.8.dp, primary.copy(alpha = 0.7f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (badge != null) {
+            Text(badge, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+        } else {
+            Icon(Icons.Filled.Settings, L.t("Kalite", "Quality"), Modifier.size(28.dp), tint = Color.White)
+            Text("Q", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
         }
     }
 }

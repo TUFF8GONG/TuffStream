@@ -54,7 +54,7 @@ class JellyfinApi(
         (android.os.Build.MODEL ?: "Android").replace("\"", "").take(40).ifBlank { "Android" }
 
     private fun authHeader(tok: String?): String {
-        val sb = StringBuilder("MediaBrowser Client=\"TuffStream\", Device=\"${deviceName()}\", DeviceId=\"$deviceId\", Version=\"1.0.16\"")
+        val sb = StringBuilder("MediaBrowser Client=\"TuffStream\", Device=\"${deviceName()}\", DeviceId=\"$deviceId\", Version=\"1.0.17\"")
         if (tok != null) sb.append(", Token=\"").append(tok).append('"')
         return sb.toString()
     }
@@ -85,7 +85,7 @@ class JellyfinApi(
             .url("$base/Users/AuthenticateByName")
             .header("Authorization", h)
             .header("X-Emby-Authorization", h)
-            .header("User-Agent", "TuffStream/1.0.16")
+            .header("User-Agent", "TuffStream/1.0.17")
             .post(body)
             .build()
         client.newCall(req).execute().use { r ->
@@ -115,7 +115,7 @@ class JellyfinApi(
 
     private fun rawGet(path: String): String {
         val req = Request.Builder().url(base + path).header("Authorization", authHeader(token))
-            .header("X-Emby-Authorization", authHeader(token)).header("User-Agent", "TuffStream/1.0.16").build()
+            .header("X-Emby-Authorization", authHeader(token)).header("User-Agent", "TuffStream/1.0.17").build()
         client.newCall(req).execute().use { r ->
             if (r.code == 401) throw UnauthorizedException()
             if (!r.isSuccessful) httpFail(r)
@@ -295,6 +295,37 @@ class JellyfinApi(
         return sb.toString()
     }
 
+    /**
+     * Çevrilen akışı VLC'ye vermeden önce sunucuya sorar: ana liste ve ilk çeviri listesi gelebiliyor mu?
+     * Başarılıysa null, değilse sunucunun verdiği kısa gerekçe (HTTP kodu + mesaj).
+     */
+    suspend fun checkTranscode(url: String): String? = withContext(Dispatchers.IO) {
+        val c = client.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
+        fun get(u: String): Pair<Int, String> {
+            val req = Request.Builder().url(u).header("User-Agent", "TuffStream/1.0.17").build()
+            return c.newCall(req).execute().use { r -> r.code to (r.body?.string().orEmpty()) }
+        }
+        fun why(code: Int, body: String): String {
+            val t = body.replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(120)
+            return "HTTP $code" + if (t.isEmpty()) "" else " - $t"
+        }
+        try {
+            val (code, body) = get(url)
+            if (code !in 200..299) return@withContext why(code, body)
+            if (!body.trimStart().startsWith("#EXTM3U")) return@withContext "Not an HLS playlist"
+            // İlk çeviri listesini de iste: ffmpeg'i başlatır, başlayamıyorsa burada hata görünür
+            val variant = body.lineSequence().firstOrNull { it.isNotBlank() && !it.startsWith("#") }
+            if (variant != null) {
+                val vu = if (variant.startsWith("http")) variant else url.substringBefore("master.m3u8") + variant
+                val (vc, vb) = get(vu)
+                if (vc !in 200..299) return@withContext why(vc, vb)
+            }
+            null
+        } catch (e: Exception) {
+            (e.message ?: e.javaClass.simpleName).take(120)
+        }
+    }
+
     /** Metin altyazıyı SRT olarak verir (çevrilmiş akışta oynatıcıya dışarıdan eklenir). */
     fun subtitleUrl(id: String, index: Int) =
         "$base/Videos/$id/$id/Subtitles/$index/0/Stream.srt?api_key=${token.orEmpty()}"
@@ -303,7 +334,7 @@ class JellyfinApi(
     suspend fun probeBps(url: String, timeoutMs: Long = 4000): Long = withContext(Dispatchers.IO) {
         val c = client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         suspend fun once(range: String): Long {
-            val req = Request.Builder().url(url).header("Range", range).header("User-Agent", "TuffStream/1.0.16").build()
+            val req = Request.Builder().url(url).header("Range", range).header("User-Agent", "TuffStream/1.0.17").build()
             return try {
                 c.newCall(req).execute().use { r ->
                     if (r.code != 206 && r.code != 200) return@use 0L
