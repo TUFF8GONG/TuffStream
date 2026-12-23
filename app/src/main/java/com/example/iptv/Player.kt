@@ -193,6 +193,14 @@ class PlayerActivity : ComponentActivity() {
                     playing = true
                     error = null
                     refreshTracks()
+                    if (resumeTime >= 0L || resumeSpu != -2 || resumeAudio != -2) {
+                        if (resumeAudio != -2) { player.audioTrack = resumeAudio; audioSel = resumeAudio }
+                        if (resumeSpu != -2) { player.spuTrack = resumeSpu; spuSel = resumeSpu }
+                        if (resumeDelay != 0L) { spuDelayMs = resumeDelay; player.setSpuDelay(resumeDelay * 1000L) }
+                        if (resumeTime > 0L && !live) player.time = resumeTime
+                        if (!resumePlay) player.pause()
+                        resumeTime = -1L; resumeSpu = -2; resumeAudio = -2; resumeDelay = 0L
+                    }
                 }
                 MediaPlayer.Event.Paused -> playing = false
                 MediaPlayer.Event.Stopped -> playing = false
@@ -237,6 +245,12 @@ class PlayerActivity : ComponentActivity() {
     private var videoLayout: VLCVideoLayout? = null
     private var wasPlaying = false
     private var detached = false
+    // Arka plandan dönüşte kaldığı yerden devam için saklanan durum
+    private var resumeTime = -1L
+    private var resumePlay = true
+    private var resumeSpu = -2
+    private var resumeAudio = -2
+    private var resumeDelay = 0L
 
     fun attach(layout: VLCVideoLayout) {
         videoLayout = layout
@@ -425,10 +439,16 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         val p = mp ?: return
+        if (detached) return
         wasPlaying = p.isPlaying
-        p.pause()
-        // Arka plana atınca Surface yok edilir; görüntü çıkışını bırak, dönüşte yeniden bağla
-        try { p.detachViews(); detached = true } catch (_: Exception) { }
+        resumeTime = p.time
+        resumePlay = wasPlaying
+        resumeSpu = spuSel
+        resumeAudio = audioSel
+        resumeDelay = spuDelayMs
+        // Arka plana atınca Surface yok edilir. Donanım çözücü eski yüzeye bağlı kaldığı için
+        // görüntü siyah kalır; bu yüzden akışı durdurup dönüşte baştan açıp kaldığı yere sarıyoruz.
+        try { p.stop(); p.detachViews(); detached = true } catch (_: Exception) { }
     }
 
     override fun onStart() {
@@ -438,8 +458,9 @@ class PlayerActivity : ComponentActivity() {
         if (!detached) return
         detached = false
         try { p.attachViews(layout, null, false, false) } catch (_: Exception) { }
-        if (live) playIndex(index)          // canlı yayın: bayat tampondan değil güncelden devam
-        else if (wasPlaying) p.play()
+        val t = resumeTime; val sp = resumeSpu; val au = resumeAudio; val dl = resumeDelay; val pl = resumePlay
+        playIndex(index)   // playIndex sayacı sıfırlar; saklanan durumu yeniden yaz
+        resumeTime = t; resumeSpu = sp; resumeAudio = au; resumeDelay = dl; resumePlay = pl
     }
 
     override fun onDestroy() {
