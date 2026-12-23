@@ -54,7 +54,7 @@ class JellyfinApi(
         (android.os.Build.MODEL ?: "Android").replace("\"", "").take(40).ifBlank { "Android" }
 
     private fun authHeader(tok: String?): String {
-        val sb = StringBuilder("MediaBrowser Client=\"TuffStream\", Device=\"${deviceName()}\", DeviceId=\"$deviceId\", Version=\"1.0.12\"")
+        val sb = StringBuilder("MediaBrowser Client=\"TuffStream\", Device=\"${deviceName()}\", DeviceId=\"$deviceId\", Version=\"1.0.13\"")
         if (tok != null) sb.append(", Token=\"").append(tok).append('"')
         return sb.toString()
     }
@@ -85,7 +85,7 @@ class JellyfinApi(
             .url("$base/Users/AuthenticateByName")
             .header("Authorization", h)
             .header("X-Emby-Authorization", h)
-            .header("User-Agent", "TuffStream/1.0.12")
+            .header("User-Agent", "TuffStream/1.0.13")
             .post(body)
             .build()
         client.newCall(req).execute().use { r ->
@@ -115,7 +115,7 @@ class JellyfinApi(
 
     private fun rawGet(path: String): String {
         val req = Request.Builder().url(base + path).header("Authorization", authHeader(token))
-            .header("X-Emby-Authorization", authHeader(token)).header("User-Agent", "TuffStream/1.0.12").build()
+            .header("X-Emby-Authorization", authHeader(token)).header("User-Agent", "TuffStream/1.0.13").build()
         client.newCall(req).execute().use { r ->
             if (r.code == 401) throw UnauthorizedException()
             if (!r.isSuccessful) httpFail(r)

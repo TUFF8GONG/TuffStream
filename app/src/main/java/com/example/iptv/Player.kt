@@ -234,7 +234,12 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private var videoLayout: VLCVideoLayout? = null
+    private var wasPlaying = false
+    private var detached = false
+
     fun attach(layout: VLCVideoLayout) {
+        videoLayout = layout
         mp?.attachViews(layout, null, false, false)
         playIndex(index)
     }
@@ -419,7 +424,22 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        mp?.pause()
+        val p = mp ?: return
+        wasPlaying = p.isPlaying
+        p.pause()
+        // Arka plana atınca Surface yok edilir; görüntü çıkışını bırak, dönüşte yeniden bağla
+        try { p.detachViews(); detached = true } catch (_: Exception) { }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val p = mp ?: return
+        val layout = videoLayout ?: return
+        if (!detached) return
+        detached = false
+        try { p.attachViews(layout, null, false, false) } catch (_: Exception) { }
+        if (live) playIndex(index)          // canlı yayın: bayat tampondan değil güncelden devam
+        else if (wasPlaying) p.play()
     }
 
     override fun onDestroy() {
